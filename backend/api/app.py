@@ -1,7 +1,5 @@
 """LearnTrack API (phase 2): `uv run uvicorn backend.api.app:app --port 8000`."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any

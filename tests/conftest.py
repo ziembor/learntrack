@@ -11,7 +11,7 @@ TODAY = date(2026, 11, 29)
 os.environ["LEARNTRACK_TODAY"] = TODAY.isoformat()
 
 TEST_DB_URL = os.environ.get(
-    "LEARNTRACK_TEST_DATABASE_URL", "postgresql+asyncpg://learntrack:learntrack@localhost:5432/learntrack_test"
+    "LEARNTRACK_TEST_DATABASE_URL", "postgresql+asyncpg://learntrack:learntrack@127.0.0.1:5432/learntrack_test"
 )
 
 

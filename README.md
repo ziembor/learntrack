@@ -62,7 +62,7 @@ Settings use the `LEARNTRACK_` prefix and can live in a `.env` file:
 |---|---|---|
 | `LEARNTRACK_DATA` | `mock` | UI data source: `mock` or `api` |
 | `LEARNTRACK_API_URL` | `http://localhost:8000` | Where the UI finds the API |
-| `LEARNTRACK_DATABASE_URL` | `postgresql+asyncpg://learntrack:learntrack@localhost:5432/learntrack` | API and Alembic database |
+| `LEARNTRACK_DATABASE_URL` | `postgresql+asyncpg://learntrack:learntrack@127.0.0.1:5432/learntrack` | API and Alembic database |
 | `LEARNTRACK_DEV_LOGIN` | `true` | Accept the `X-Dev-User` demo sign-in header |
 | `LEARNTRACK_TODAY` | today | Pin the reference date |
 

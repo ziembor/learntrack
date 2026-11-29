@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="LEARNTRACK_", env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+asyncpg://learntrack:learntrack@localhost:5432/learntrack"
+    database_url: str = "postgresql+asyncpg://learntrack:learntrack@127.0.0.1:5432/learntrack"
     # Dev-only sign-in: the caller names a seeded demo user in the X-Dev-User header.
     # Real OIDC replaces this in phase 3; never enable it in a shared deployment.
     dev_login: bool = True
