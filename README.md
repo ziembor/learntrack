@@ -154,6 +154,47 @@ Settings use the `LEARNTRACK_` prefix and can live in a `.env` file:
 
 > **Not ready for a network yet.** Without OIDC, the API trusts an `X-Dev-User: <demo user>` header. Tables have `tenant_id`, but row-level security is not on (it was skipped). Isolation relies on the API's checks. Keep the API on localhost.
 
+## Run the full container stack
+
+`deploy/` holds the production shape from the requirements: nine containers, each read-only and (apart from PostgreSQL and pgbouncer, which drop to their own users) running as UID 10001. It is separate from the development `docker-compose.yml` above and has its own volumes.
+
+```powershell
+pwsh deploy/init-env.ps1
+```
+
+```powershell
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+Then open https://localhost:8443. The certificate is Traefik's self-signed default, so the browser warns until you mount a real one. The HTTP port (8081) redirects to the same host on port 8443, so change `HTTPS_PORT` and `PUBLIC_URL` together, and use the host name from `PUBLIC_URL` (the session cookie is scoped to it).
+
+| Container | Does |
+|---|---|
+| `reverse-proxy` | Traefik: TLS 1.3 only, security headers, rate limits on `/api` and `/auth`. The only published port, on 127.0.0.1. |
+| `streamlit-ui` | The UI. Reaches only the API: no database, no internet. |
+| `backend-api` | FastAPI, as `app_user` through pgbouncer. |
+| `worker-sync`, `scheduler` | Background jobs (see above). The worker's `LISTEN` and maintenance use a direct connection. |
+| `db-migrator` | Runs once: migrations, then `backend/ops/grants.sql`. The only container with the owner password. |
+| `pgbouncer` | Transaction pooling. |
+| `postgres-db` | PostgreSQL 19. Not published to the host. |
+| `db-backup` | Encrypted full plus incremental backups, daily by default. |
+
+**Secrets.** `init-env.ps1` writes random passwords and the session key to `deploy/.env`, and an age key pair to `deploy/secrets/`. Both are git-ignored.
+- The backup container only gets the public key, so it can't read the backups.
+- **Move `deploy/secrets/backup-identity.txt` somewhere safe.** It is the only way to restore.
+
+**Sign-in.** Set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `deploy/.env`. The issuer URL must be reachable from both the browser and the API container.
+
+The demo sign-in is off in the stack. For a local demo only, set `LEARNTRACK_DEV_LOGIN=true` and `LEARNTRACK_SEED_DEMO=true`. Then anyone who can reach the port can act as any demo user.
+
+**Restore.** Restore a backup chain into an empty volume, then start PostgreSQL 19 on it:
+
+```powershell
+docker run --rm --entrypoint sh -v learntrack-stack_pg_backups:/backups:ro -v ${PWD}/deploy/secrets:/secrets:ro -v restored:/restore learntrack-backup:local -c 'restore.sh /backups/$(cat /backups/CURRENT) /secrets/backup-identity.txt /restore/data'
+```
+
+The volume must be writable by UID 10001. Sign-in sessions are not in backups, so everyone signs in again after a restore.
+
 ## Organisations and roles
 
 A workspace is either **personal** (one learner, who administers it) or an **organisation**. In an organisation each person has one role, and each role includes the ones below it:

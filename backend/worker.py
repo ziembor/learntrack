@@ -16,7 +16,7 @@ from datetime import timedelta
 import asyncpg
 import httpx
 
-from backend.db import make_engine, make_sessionmaker
+from backend.db import engine_for, make_sessionmaker
 from backend.jobs import queue
 from backend.jobs.handlers import HANDLERS, Handler, JobContext
 from backend.settings import Settings, get_settings, today
@@ -83,7 +83,7 @@ class Worker:
 
 
 async def main(settings: Settings, once: bool) -> None:
-    engine = make_engine(settings.database_url)
+    engine = engine_for(settings)
     async with httpx.AsyncClient(timeout=20.0, headers={"User-Agent": "LearnTrack-worker"}) as http:
         ctx = JobContext(make_sessionmaker(engine), http, settings, today, settings.raw_database_url)
         worker = Worker(ctx)

@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import fixtures
-from backend.db import make_engine, make_sessionmaker
+from backend.db import engine_for, make_sessionmaker
 from backend.domain import workspace as ws
 from backend.models import CostCenter, CpeEntry, EvidenceFile, FxRate, PassedExam, Tenant, TenantDomain, User
 from backend.services.store import WorkspaceStore
@@ -136,7 +136,7 @@ async def seed(session: AsyncSession, reset: bool = False) -> list[str]:
 
 
 async def main(reset: bool) -> None:
-    engine = make_engine(get_settings().database_url)
+    engine = engine_for(get_settings())
     async with make_sessionmaker(engine)() as session, session.begin():
         created = await seed(session, reset)
     await engine.dispose()

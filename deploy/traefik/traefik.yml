@@ -1,0 +1,26 @@
+# Traefik static configuration (ADR-19). Runs as UID 10001, so it listens on unprivileged ports;
+# compose maps them. Routes come from dynamic.yml (file provider: no Docker socket).
+entryPoints:
+  web:
+    address: ":8000"
+    http:
+      redirections:
+        entryPoint: { to: websecure, scheme: https }
+  websecure:
+    address: ":8443"
+    http:
+      tls: {}
+  ping:
+    address: ":8082"
+ping:
+  entryPoint: ping
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: false
+log:
+  level: INFO
+accessLog: {}
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false

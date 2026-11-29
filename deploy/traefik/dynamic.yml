@@ -1,0 +1,46 @@
+# Routing, security headers, rate limits and TLS (ADR-19).
+http:
+  routers:
+    api:
+      rule: "PathPrefix(`/api`) || PathPrefix(`/auth`)"
+      entryPoints: [websecure]
+      service: api
+      middlewares: [security-headers, api-rate-limit]
+      priority: 100
+      tls: {}
+    ui:
+      rule: "PathPrefix(`/`)"          # everything else, including Streamlit's websocket
+      entryPoints: [websecure]
+      service: ui
+      middlewares: [security-headers]
+      priority: 1
+      tls: {}
+
+  services:
+    api:
+      loadBalancer:
+        servers: [{ url: "http://backend-api:8000" }]
+    ui:
+      loadBalancer:
+        servers: [{ url: "http://streamlit-ui:8501" }]
+
+  middlewares:
+    security-headers:
+      headers:
+        customFrameOptionsValue: SAMEORIGIN   # not DENY: Streamlit frames its own components
+        contentTypeNosniff: true
+        referrerPolicy: strict-origin-when-cross-origin
+        stsSeconds: 31536000
+        permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=()"
+        customResponseHeaders:
+          Server: ""
+    api-rate-limit:                          # per client IP; Streamlit traffic is not limited
+      rateLimit:
+        average: 50
+        period: 1s
+        burst: 100
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS13

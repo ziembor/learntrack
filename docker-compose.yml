@@ -1,5 +1,5 @@
-# Phase 2 local stack: PostgreSQL only. The API and UI run on the host with uv
-# (see README). The full 9-container topology from req/ arrives in phase 6.
+# Development database: PostgreSQL only. The API and UI run on the host with uv (see README),
+# and the tests use this one. The full nine-container stack is deploy/docker-compose.yml (ADR-19).
 services:
   postgres-db:
     image: postgres:19.0-alpine
