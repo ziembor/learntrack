@@ -69,6 +69,8 @@ class User(Base):
     oidc_issuer: Mapped[str | None] = mapped_column(Text)
     oidc_subject: Mapped[str | None] = mapped_column(Text)
     email: Mapped[str | None] = mapped_column(Text)
+    # True only when the provider's last ID token said email_verified. Gates every email-based grant (ADR-18).
+    email_verified: Mapped[bool] = mapped_column(Boolean, server_default="false")
     # Phase 5 (ADR-18): tenant role, global platform-admin flag, cost center.
     role: Mapped[str] = mapped_column(String(16), server_default="learner")
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, server_default="false")

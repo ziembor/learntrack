@@ -150,8 +150,29 @@ Settings use the `LEARNTRACK_` prefix and can live in a `.env` file:
 | `LEARNTRACK_COOKIE_SECURE` | `true` | Set `false` only for plain-HTTP local development |
 | `LEARNTRACK_SESSION_IDLE_MINUTES`, `LEARNTRACK_SESSION_MAX_HOURS` | `120`, `12` | Session idle and absolute limits |
 | `LEARNTRACK_TODAY` | today | Pin the reference date |
+| `LEARNTRACK_PLATFORM_ADMINS` | empty | Comma-separated emails (or demo users) with the Platform Admin role |
 
-> **Not ready for a network yet.** Without OIDC, the API trusts an `X-Dev-User: <demo user>` header. Tables have `tenant_id`, but row-level security is not on yet (the next part of phase 3). Keep the API on localhost.
+> **Not ready for a network yet.** Without OIDC, the API trusts an `X-Dev-User: <demo user>` header. Tables have `tenant_id`, but row-level security is not on (it was skipped). Isolation relies on the API's checks. Keep the API on localhost.
+
+## Organisations and roles
+
+A workspace is either **personal** (one learner, who administers it) or an **organisation**. In an organisation each person has one role, and each role includes the ones below it:
+
+| Role | Sees |
+|---|---|
+| Learner | Their own learning pages. The base currency is the organisation's and read-only. |
+| Manager / Auditor | Also **Team**: the skill matrix by knowledge area, budgets per cost center, and CPE audit packs for any colleague. Every export is logged. |
+| Tenant Admin | Also **Organisation**: roles and cost centers, email domains and invites, the base currency, and the audit log. An organisation always keeps at least one Tenant Admin. |
+| Platform Admin | Also **Platform**: every workspace, and new organisations. Set by the operator in `LEARNTRACK_PLATFORM_ADMINS` (comma-separated emails or demo users), never from the UI. |
+
+**Who joins an organisation.** It happens only at someone's first OIDC sign-in, and only when the provider says the email is verified:
+- an invite for that email joins them with the invited role;
+- otherwise, an email domain the organisation mapped to that sign-in provider joins them as a Learner;
+- everyone else gets a personal workspace.
+
+**Demo organisation.** *Kestrel Labs* (EUR) has four demo users: Morgan (Tenant Admin), Riley (Manager / Auditor), and Kim and Lee (Learners). It has two cost centers, SEC and CLOUD, and `kestrel.example` is mapped to the local mock provider. To try the domain join, sign in at the mock provider with claims like `{"email": "pat@kestrel.example", "email_verified": true}`. The `learntrack-ui` and `learntrack-api` launch configurations make `alex` a Platform Admin.
+
+The audit log is append-only: database triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_events`. Row-level security is still not on. Isolation between organisations comes from the API's role checks, and a member of another organisation is always "not found". See [ADR-18](docs/ADRs/ADR_18_Phase_5_Corporate_Tenants_And_Roles.md).
 
 ## Tests
 
@@ -162,6 +183,8 @@ uv run pytest
 `tests/test_repository_contract.py` runs the same checks against the mock and against the real API on the `learntrack_test` database. The API half is skipped when PostgreSQL isn't running. Point `LEARNTRACK_TEST_DATABASE_URL` elsewhere if needed.
 
 `tests/test_jobs.py` checks the queue against PostgreSQL: dedupe, concurrent claims, leases, retries, `NOTIFY` and the handlers. It never calls the real ECB.
+
+`tests/test_team.py` covers roles and isolation between users and organisations: 403/404 on every team route, the last-admin rule, the append-only audit log, and joining by invite or domain.
 
 `tests/test_auth.py` runs the whole sign-in flow against the mock provider. It is skipped unless `docker compose --profile oidc up -d` is running.
 

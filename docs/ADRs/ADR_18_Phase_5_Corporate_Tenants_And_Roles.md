@@ -19,7 +19,8 @@ This is the first phase in which a tenant holds more than one user. **Row-level 
 ## Decision
 1. **Roles.**
    - `users.role` is `learner`, `manager` or `tenant_admin`, and each role includes the ones before it. `manager` is the requirements' Manager/Auditor.
-   - `users.is_platform_admin` is a separate global flag. It is set only by the seed, or by `LEARNTRACK_PLATFORM_ADMINS` (a comma-separated list of emails or demo logins), never from the UI.
+   - Platform Admin is a separate global role. It comes only from `LEARNTRACK_PLATFORM_ADMINS` (a comma-separated list of emails or demo logins), checked on every request, never from the UI. The `users.is_platform_admin` column is reserved and unused.
+   - An email on that list counts only if the provider marked it verified at the user's last sign-in (`users.email_verified`, refreshed on each sign-in). `preferred_username` and unverified `email` claims never grant anything.
    - In a **personal** tenant the user owns the workspace, but team pages are hidden.
    - A corporate tenant must always keep at least one Tenant Admin. The last one cannot be demoted.
 2. **Isolation without RLS.** Every team and admin route goes through one dependency, `require_role(min_role)`, which returns the caller's tenant.
@@ -62,6 +63,7 @@ This is the first phase in which a tenant holds more than one user. **Row-level 
    - The contract test runs the team checks against both implementations.
 
 ## Consequences
+- Organisation members share a tenant, so every learner query filters by `user_id` as well as `tenant_id` (evidence through the claim's owner). Evidence blobs are still stored once per tenant, but an upload reports "duplicate" only against the uploader's own files, so no one learns that a colleague holds the same document.
 - Positive: the same Repository contract covers learner, team and admin pages; one dependency guards every cross-user read.
 - Negative:
   - **without RLS, one forgotten filter leaks data across users or tenants.** The negative tests are the only guard until RLS lands;

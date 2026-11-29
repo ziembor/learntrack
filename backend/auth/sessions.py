@@ -50,6 +50,7 @@ async def user_for_identity(s: AsyncSession, ident: Identity) -> User:
     if user is not None:
         if ident.email and user.email != ident.email:
             user.email = ident.email
+        user.email_verified = ident.email_verified  # re-evaluated on every sign-in
         return user
     tenant, role, how = await _organisation_for(s, ident)
     if tenant is None:
@@ -58,7 +59,8 @@ async def user_for_identity(s: AsyncSession, ident: Identity) -> User:
         s.add(tenant)
         await s.flush()
     user = User(tenant_id=tenant.id, oidc_issuer=ident.issuer, oidc_subject=ident.subject, email=ident.email,
-                display_name=(ident.name or "")[:200], onboarded=False, role=role)
+                email_verified=ident.email_verified, display_name=(ident.name or "")[:200], onboarded=False,
+                role=role)
     s.add(user)
     await s.flush()
     if how:

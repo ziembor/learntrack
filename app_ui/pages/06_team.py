@@ -57,7 +57,7 @@ with skills_tab:
             },
         )
         st.caption("Hours count finished roadmap items only: real effort when logged, otherwise the planned "
-                   "duration. Empty cells mean no finished work in that area.")
+                   "duration. \"None\" means no finished work in that area.")
 
 # ---- budgets --------------------------------------------------------------------------------------
 with budget_tab:

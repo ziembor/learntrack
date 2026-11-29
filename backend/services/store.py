@@ -371,7 +371,12 @@ class WorkspaceStore:
         )
         if same is not None:
             return evidence_dict(same) | {"deduplicated": True}
-        blob_id, reused = await self._store_blob(sha, payload)
+        # Blobs are shared per tenant, but only report a duplicate of this user's own files: telling Kim
+        # that a colleague already uploaded the same bytes would leak across users.
+        reused = await self.s.scalar(
+            select(EvidenceFile.id).join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
+            .where(CpeEntry.user_id == self.user.id, EvidenceFile.sha256_hash == sha).limit(1)) is not None
+        blob_id, _ = await self._store_blob(sha, payload)
         row = EvidenceFile(
             tenant_id=self.tenant.id, entry_id=entry.id, blob_id=blob_id, filename=filename,
             mime=mime or "application/octet-stream", size_bytes=len(payload), sha256_hash=sha,
