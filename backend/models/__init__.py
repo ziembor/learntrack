@@ -1,5 +1,10 @@
 from backend.models.tables import (  # noqa: F401
+    AuditEvent,
+    AuthPendingLogin,
+    AuthSession,
+    BackgroundJob,
     Base,
+    CostCenter,
     CpeCycle,
     CpeEntry,
     Credential,
@@ -7,7 +12,10 @@ from backend.models.tables import (  # noqa: F401
     EvidenceFile,
     FxRate,
     LearningActivity,
+    Notification,
     PassedExam,
     Tenant,
+    TenantDomain,
+    TenantInvite,
     User,
 )

@@ -1,0 +1,26 @@
+{
+  "slug": "kestrel",
+  "name": "Kestrel Labs",
+  "kind": "corporate",
+  "base_currency": "EUR",
+  "cost_centers": [
+    {
+      "code": "SEC",
+      "name": "Security engineering",
+      "annual_budget": 9000,
+      "currency": "EUR"
+    },
+    {
+      "code": "CLOUD",
+      "name": "Cloud platform",
+      "annual_budget": 20000,
+      "currency": "PLN"
+    }
+  ],
+  "domains": [
+    {
+      "domain": "kestrel.example",
+      "issuer": "http://127.0.0.1:8080/learntrack"
+    }
+  ]
+}

@@ -23,7 +23,8 @@ st.title("CPE & evidence")
 st.caption("Log continuing-education credits, keep the proof next to each claim, and watch your cycle progress.")
 
 if not cycles:
-    empty_state("No CPE cycle is set up.", "CPE tracking starts once you add an ISC2 certification cycle (Settings).")
+    empty_state("No CPE cycle is set up.", "CPE tracking starts once you add an ISC2, ISACA or PMI certification "
+                "cycle (Settings).")
     st.stop()
 
 # ---- cycle progress -----------------------------------------------------------
@@ -31,6 +32,10 @@ labels = [f"{r['credential']} · {r['start']} → {r['end']}" for r, _, _ in cyc
 idx = st.selectbox("Cycle", range(len(cycles)), format_func=labels.__getitem__) if len(cycles) > 1 else 0
 rec, prog, roll = cycles[idx]
 profile = PROFILES.get(rec.get("body", "ISC2"), ISC2_PROFILE)
+UNIT = profile.unit
+GA, GB = profile.group_labels["A"], profile.group_labels["B"]
+tier = profile.tier(rec["credential"], rec["membership"])
+tier_label = rec["membership"] if len(profile.memberships) > 1 else profile.tier_labels.get(tier, "")
 
 all_entries = repo.list_cpe_entries()
 entries = [e for e in all_entries if e["credential"] == rec["credential"]]
@@ -43,32 +48,51 @@ keep_until = add_months(parse_date(rec["end"]), profile.retention_months_after_c
 req_b = prog.required_total - prog.required_group_a
 
 with st.container(border=True):
-    st.markdown(f"**{rec['credential']}** · {rec.get('body', 'ISC2')} {rec['membership']} cycle "
+    after = (f"{profile.grace_label} until {prog.grace_end:%d %b %Y}" if profile.grace_days
+             else profile.grace_label)
+    st.markdown(f"**{rec['credential']}** · {rec.get('body', 'ISC2')} {tier_label} · cycle "
                 f"{parse_date(rec['start']):%d %b %Y} – {parse_date(rec['end']):%d %b %Y} "
-                f"{badge(prog.state, STATE_COLORS[prog.state])} · {prog.days_left} days left · "
-                f"grace until {prog.grace_end:%d %b %Y}")
+                f"{badge(prog.state, STATE_COLORS[prog.state])} · {prog.days_left} days left · {after}")
     bars = st.columns(3, gap="large")
     meters = (
         (bars[0], "Total counted", prog.counted_total, prog.required_total, f"{num(prog.remaining_total)} to go"),
-        (bars[1], "Group A · domain-related", prog.group_a, prog.required_group_a,
+        (bars[1], f"{GA} (minimum)", prog.group_a, prog.required_group_a,
          f"{num(prog.remaining_group_a)} still needed" if prog.remaining_group_a else "minimum met"),
-        (bars[2], "Group B · professional development", min(prog.group_b, req_b), req_b,
+        (bars[2], f"{GB} (counted)", min(prog.group_b, req_b), req_b,
          f"{num(prog.group_b)} earned, up to {num(req_b)} count"),
     )
     for col, label, have, need, hint in meters:
         with col:
             st.progress(float(min(have / need, 1)) if need else 1.0, text=f"**{label}:** {num(have)} / {num(need)}")
             st.caption(hint)
+    if prog.annual_minimum:
+        year_left = max(prog.annual_minimum - prog.year_earned, 0)
+        line = (f":material/calendar_month: **{today.year}:** {num(prog.year_earned)} of the "
+                f"{num(prog.annual_minimum)} {UNIT} required every calendar year"
+                + (f", {num(year_left)} to go by 31 Dec." if year_left else ", minimum met."))
+        if prog.missed_years:
+            st.warning(f"{line} {prog.missed_years} earlier year{'s' if prog.missed_years != 1 else ''} of this "
+                       f"cycle fell short of the annual minimum. Log any missing claims, or check with "
+                       f"{rec['body']}.", icon=":material/warning:")
+        else:
+            st.markdown(line)
     m = st.columns(4)
     ahead = float(prog.counted_total - prog.expected_by_now)
-    m[0].metric("Versus even pace", f"{ahead:+.1f} CPE", f"{float(prog.expected_by_now):.0f} expected by today",
+    m[0].metric("Versus even pace", f"{ahead:+.1f} {UNIT}", f"{float(prog.expected_by_now):.0f} expected by today",
                 delta_color="off", delta_arrow="off", border=True)
     m[1].metric("Claims with evidence", f"{with_proof} / {len(entries)}",
                 f"{len(entries) - with_proof} need proof" if len(entries) > with_proof else "audit-ready",
                 delta_color="off", delta_arrow="off", border=True)
-    m[2].metric("Projected rollover", f"{num(roll)} CPE", f"Group A in last {profile.rollover_window_months} months",
-                delta_color="off", delta_arrow="off", border=True,
-                help="Group A credits earned near the end of the cycle that carry over to the next one.")
+    if profile.rollover_window_months:
+        cap = profile.rollover_cap.get(tier)
+        m[2].metric("Projected rollover", f"{num(roll)} {UNIT}",
+                    f"earned in last {profile.rollover_window_months} months" + (f", max {num(cap)}" if cap else ""),
+                    delta_color="off", delta_arrow="off", border=True,
+                    help="Credits above the requirement, earned near the end of the cycle, that carry over to the "
+                         "next one.")
+    else:
+        m[2].metric("Projected rollover", "none", f"{rec['body']} has no carry-over", delta_color="off",
+                    delta_arrow="off", border=True)
     m[3].metric("Keep evidence until", f"{keep_until:%b %Y}",
                 f"{profile.retention_months_after_cycle} months after cycle", delta_color="off", delta_arrow="off",
                 border=True)
@@ -144,12 +168,12 @@ with log_tab:
         st.text_input("What did you do? *", key="cpe_title", placeholder="e.g. ISC2 Think Tank: zero trust")
         c1, c2, c3 = st.columns([2, 1, 1])
         category = c1.selectbox("Category", list(CATEGORIES), format_func=CATEGORIES.get, key="cpe_category")
-        c2.radio("Group", ["A", "B"], key="cpe_group", horizontal=True,
-                 help="Group A: directly related to the certification domains. Group B: professional development.")
+        c2.radio("Group", ["A", "B"], key="cpe_group", horizontal=True, format_func=profile.group_labels.get,
+                 help=profile.group_help)
         c3.date_input("Date", key="cpe_date", max_value=today, format="YYYY-MM-DD")
         c1, c2 = st.columns([1, 2])
         c1.number_input("Credits", min_value=0.0, step=float(profile.increment), key="cpe_credits",
-                        help=f"1 hour of learning ≈ 1 CPE, in {profile.increment} steps.")
+                        help=f"1 hour of learning ≈ 1 {UNIT}, in {profile.increment} steps.")
         if category == "exam":
             c2.text_input("Exam code *", key="cpe_exam", placeholder="e.g. SC-200")
         need_summary = category in profile.summary_required
@@ -168,9 +192,11 @@ with log_tab:
     with right:
         with st.container(border=True):
             st.markdown("**Rule check**")
-            rules = [f"Credits in {profile.increment} steps, max {num(profile.single_activity_max)} per activity"]
-            if (cap := profile.category_caps.get(category)) is not None:
-                rules.append(f"{CATEGORIES[category]}: max {num(cap)} CPE each")
+            rules = [f"{UNIT} in {profile.increment} steps"
+                     + (f", max {num(profile.single_activity_max)} per activity"
+                        if profile.single_activity_max is not None else "")]
+            if (cap := profile.caps_for(tier).get(category)) is not None:
+                rules.append(f"{CATEGORIES[category]}: max {num(cap)} {UNIT} each")
             if need_summary:
                 rules.append(f"Summary required, up to {profile.summary_max_words} words")
             if category == "exam":
@@ -185,7 +211,8 @@ with log_tab:
                 for w in result.warnings:
                     st.warning(w)
                 if result.ok:
-                    st.success(f"Looks good: {num(result.credits)} CPE ({entry['group']}) towards {rec['credential']}.")
+                    st.success(f"Looks good: {num(result.credits)} {UNIT} ({profile.group_labels[entry['group']]}) "
+                               f"towards {rec['credential']}.")
                     if not st.session_state.get(f"cpe_files_{gen}"):
                         st.caption(":orange[Tip: attach evidence now so you are audit-ready.]")
             st.button("Save claim", type="primary", disabled=not (result and result.ok), on_click=save,
@@ -204,7 +231,7 @@ def edit_claim_dialog(original: dict, n_files: int) -> None:
         category = c1.selectbox("Category", cats, index=cats.index(original["category"]) if original["category"]
                                 in cats else 0, format_func=CATEGORIES.get, key=k + "category")
         group = c2.radio("Group", ["A", "B"], index=0 if original.get("group", "A") == "A" else 1, horizontal=True,
-                         key=k + "group")
+                         key=k + "group", format_func=profile.group_labels.get, help=profile.group_help)
         when = c3.date_input("Date", value=parse_date(original["activity_date"]), max_value=today,
                              format="YYYY-MM-DD", key=k + "date")
         c1, c2, c3 = st.columns([1, 1, 1.4])
@@ -238,7 +265,7 @@ def edit_claim_dialog(original: dict, n_files: int) -> None:
             for w in result.warnings:
                 st.warning(w)
             if result.ok:
-                st.success(f"Valid: {num(result.credits)} CPE ({group}) towards {credential}.")
+                st.success(f"Valid: {num(result.credits)} {UNIT} ({profile.group_labels[group]}) towards {credential}.")
         st.markdown("**Changes**")
         if changes:
             st.markdown("\n".join(f"- {c}" for c in changes))

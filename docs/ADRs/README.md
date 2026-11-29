@@ -27,6 +27,8 @@ This folder records every architectural and direction-setting decision for Learn
 | [ADR-13](ADR_13_Phase_Order_And_PG19_Verification.md) | Phase order after M1; verify PG19-specific claims first | Accepted | 2026-11-29 | Roadmap | — |
 | [ADR-14](ADR_14_Git_Read_Only_For_Assistant.md) | Git is read-only for the AI assistant | Accepted | 2026-11-29 | Process | — |
 | [ADR-15](ADR_15_Phase_2_FastAPI_And_PostgreSQL.md) | Start phase 2: FastAPI on PostgreSQL, alongside the mock | Accepted | 2026-11-29 | Architecture | Supersedes ADR-12 dependency list; changes ADR-11 fixture path |
+| [ADR-16](ADR_16_Phase_3_OIDC_Sign_In.md) | Phase 3 sign-in: OIDC with PKCE in the API, encrypted server-side sessions | Accepted (slice A; RLS open) | 2026-11-29 | Security | Replaces the X-Dev-User sign-in outside local dev; follows ADR-15 |
+| [ADR-17](ADR_17_Phase_4_PostgreSQL_Job_Queue.md) | Phase 4: PostgreSQL job queue, worker and scheduler (FX sync, expiry alerts, maintenance) | Accepted (slice A; MS Learn and PDF catalog open) | 2026-11-29 | Architecture | Records ADR-13 PG19 checks: ON CONFLICT DO SELECT and REPACK (CONCURRENTLY) verified, with limits |
 
 ## Open questions (not yet decided)
 

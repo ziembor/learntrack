@@ -16,6 +16,7 @@ LevelT = Literal["Foundational", "Intermediate", "Advanced"]
 AreaT = Literal["Strategy", "Compliance", "Operations", "AI", "Security"]
 CurrencyT = Literal["PLN", "EUR", "USD"]
 FundingT = Literal["employer-budget", "subscription", "personal", "trainer-discount"]
+BodyT = Literal["ISC2", "ISACA", "PMI"]  # keep in step with cpe_rules.PROFILES
 
 
 class _In(BaseModel):
@@ -26,7 +27,7 @@ class ProfilePatch(_In):
     display_name: str | None = Field(None, max_length=200)
     headline: str | None = Field(None, max_length=200)
     base_currency: CurrencyT | None = None
-    bodies: list[Literal["ISC2"]] | None = None
+    bodies: list[BodyT] | None = None
     onboarded: bool | None = None
 
 
@@ -79,7 +80,7 @@ class CredentialPatch(_In):
 
 class CycleIn(_In):
     credential: str = Field(max_length=64)
-    body: Literal["ISC2"] = "ISC2"
+    body: BodyT = "ISC2"
     membership: Literal["member", "associate"]
     start: date
     end: date
@@ -104,3 +105,9 @@ class CpeEntryIn(_In):
     exam_code: str | None = None
     summary: str = Field("", max_length=5000)
     activity_id: str | None = None
+
+
+class NotificationsRead(BaseModel):
+    """Mark these notifications read; `ids: null` marks all of them."""
+
+    ids: list[str] | None = None

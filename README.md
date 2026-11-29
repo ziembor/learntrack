@@ -6,6 +6,8 @@ Development started with the **end-user experience**:
 
 - **Milestone 1:** a clickable Streamlit prototype on demo data (`LEARNTRACK_DATA=mock`, the default).
 - **Phase 2:** the same UI on a FastAPI backend with PostgreSQL 19 (`LEARNTRACK_DATA=api`).
+- **Phase 4 (in progress):** background work in PostgreSQL: a job queue, a worker and a scheduler for daily ECB exchange rates, credential expiry alerts and weekly maintenance (see [ADR-17](docs/ADRs/ADR_17_Phase_4_PostgreSQL_Job_Queue.md)).
+- **Phase 3 (in progress):** real sign-in with OpenID Connect (Authorization Code + PKCE, see [ADR-16](docs/ADRs/ADR_16_Phase_3_OIDC_Sign_In.md)). Row-level security comes next.
 
 Needs [uv](https://docs.astral.sh/uv/) and Python 3.13+. API mode also needs Docker.
 
@@ -42,7 +44,7 @@ Set `LEARNTRACK_TODAY=YYYY-MM-DD` to view the demo as of another date.
    uv run python -m backend.seed
    ```
 
-3. Start the API. It serves interactive docs at http://localhost:8000/docs.
+3. Start the API. It serves interactive docs at http://127.0.0.1:8000/docs.
 
    ```powershell
    uv run uvicorn backend.api.app:app --port 8000
@@ -56,17 +58,100 @@ Set `LEARNTRACK_TODAY=YYYY-MM-DD` to view the demo as of another date.
 
 Edits are now saved in PostgreSQL. **Reset** in the sidebar reloads the demo user's sample data. `uv run python -m backend.seed --reset` reloads all demo users.
 
+## Background jobs
+
+API mode can run two more processes, each in its own terminal:
+
+```powershell
+uv run python -m backend.worker
+```
+
+```powershell
+uv run python -m backend.scheduler
+```
+
+- **The worker** runs queued jobs. It wakes up instantly through PostgreSQL `LISTEN`/`NOTIFY`, and also checks every 30 seconds. You can run several: `FOR UPDATE SKIP LOCKED` gives each job to one of them.
+- **The scheduler** queues the jobs for each period:
+  - ECB rates every working day after 16:30 Europe/Berlin;
+  - expiry alerts at 06:00;
+  - maintenance on Sunday at 03:00.
+
+  Each job has a key naming its period, so restarting the scheduler or running a second one never queues a period twice.
+
+| Job | What it does |
+|---|---|
+| `fx.sync` | Fetches the ECB daily reference rates (per 1 EUR) and saves PLN, EUR and USD. **Settings → Currency & rates → Refresh rates now** queues one on demand. |
+| `alerts.expiry` | Creates one notification per credential when it reaches 90, 60 and 30 days before expiry. The sidebar shows "N new alerts". |
+| `maintenance` | Deletes old finished jobs and read notifications, runs `REPACK (CONCURRENTLY)` on the queue tables, and runs `VACUUM` on the session tables. |
+
+Failed jobs retry with growing delays (30 s, 1 min, 2 min, and so on) and are marked `dead` after their last attempt. A worker that stops mid-job loses its lease, and the job runs again. For a one-off run, `--once` runs every due job (worker) or queues this period's jobs (scheduler), then exits. In mock mode there is no worker: alerts are computed on the fly, and "refresh" keeps the demo rates.
+
+## Sign in with OIDC
+
+With an issuer configured, the API runs the sign-in itself:
+
+1. The UI links to `/auth/login`.
+2. The API sends the browser to the identity provider with PKCE.
+3. The provider returns to `/auth/callback`, which validates the ID token and sets an HttpOnly `lt_session` cookie.
+
+The UI reads that cookie on the server and calls the API with it. Tokens never reach the browser; the database stores them AES-256-GCM encrypted, next to a hash of the session id. The first sign-in creates a personal workspace and opens the first-run wizard.
+
+**Try it locally** with the bundled mock provider. It accepts any user name; the claims box takes e.g. `{"email": "you@example.test", "name": "Your Name"}`.
+
+1. Start PostgreSQL and the mock provider.
+
+   ```powershell
+   docker compose --profile oidc up -d
+   ```
+
+2. Create the tables (once per new migration).
+
+   ```powershell
+   uv run alembic upgrade head
+   ```
+
+3. Start the API with OIDC. Any 32 random bytes in base64 work as the key. This command makes a fresh one at each start. Existing sessions stay valid, but the provider tokens stored with them can no longer be decrypted; nothing reads those tokens yet.
+
+   ```powershell
+   $k = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($k); $env:SESSION_ENCRYPTION_KEY = [Convert]::ToBase64String($k); $env:OIDC_ISSUER_URL = "http://127.0.0.1:8080/learntrack"; $env:OIDC_CLIENT_ID = "learntrack-local"; $env:LEARNTRACK_COOKIE_SECURE = "false"; uv run uvicorn backend.api.app:app --host 127.0.0.1 --port 8000
+   ```
+
+4. In a second terminal, start the UI in API mode. It notices that the API uses OIDC and shows a sign-in screen.
+
+   ```powershell
+   $env:LEARNTRACK_DATA = "api"; uv run streamlit run app_ui/main.py --server.port 8502
+   ```
+
+5. Open **http://127.0.0.1:8502**, not `localhost`. The session cookie belongs to the API's host name, so the UI, the API and the provider must all use the same one. On Windows `localhost` also adds seconds to every server-side call.
+
+**A real provider** needs only settings:
+
+| Provider | Value for `OIDC_ISSUER_URL` |
+|---|---|
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` |
+| Google | `https://accounts.google.com` |
+| Okta | `https://<your-org>.okta.com` (or a custom authorization server) |
+
+Register `<LEARNTRACK_PUBLIC_API_URL>/auth/callback` as the redirect URI, then set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. Keep `LEARNTRACK_COOKIE_SECURE` on behind HTTPS. GitHub sign-in is not OpenID Connect (it issues no ID token), so it is not supported yet.
+
 Settings use the `LEARNTRACK_` prefix and can live in a `.env` file:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `LEARNTRACK_DATA` | `mock` | UI data source: `mock` or `api` |
-| `LEARNTRACK_API_URL` | `http://localhost:8000` | Where the UI finds the API |
+| `LEARNTRACK_API_URL` | `http://127.0.0.1:8000` | Where the UI finds the API |
 | `LEARNTRACK_DATABASE_URL` | `postgresql+asyncpg://learntrack:learntrack@127.0.0.1:5432/learntrack` | API and Alembic database |
-| `LEARNTRACK_DEV_LOGIN` | `true` | Accept the `X-Dev-User` demo sign-in header |
+| `LEARNTRACK_DEV_LOGIN` | on unless OIDC is set | Accept the `X-Dev-User` demo sign-in header |
+| `OIDC_ISSUER_URL` | not set | Turns on OIDC sign-in (also read as `LEARNTRACK_OIDC_ISSUER_URL`) |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | not set | The app registration at the provider; the secret is optional for public clients |
+| `SESSION_ENCRYPTION_KEY` | not set | 32 random bytes, base64. Required with OIDC; the API refuses to start without it |
+| `LEARNTRACK_PUBLIC_API_URL` | `http://127.0.0.1:8000` | The API address the browser uses; the callback is `<this>/auth/callback` |
+| `LEARNTRACK_UI_URL` | `http://127.0.0.1:8502` | Where the browser lands after sign-in and sign-out |
+| `LEARNTRACK_COOKIE_SECURE` | `true` | Set `false` only for plain-HTTP local development |
+| `LEARNTRACK_SESSION_IDLE_MINUTES`, `LEARNTRACK_SESSION_MAX_HOURS` | `120`, `12` | Session idle and absolute limits |
 | `LEARNTRACK_TODAY` | today | Pin the reference date |
 
-> **Dev sign-in only.** The API trusts an `X-Dev-User: <demo user>` header. Tables have `tenant_id`, but row-level security is not on yet. Both change in phase 3 (OIDC + RLS), so don't expose this API on a network.
+> **Not ready for a network yet.** Without OIDC, the API trusts an `X-Dev-User: <demo user>` header. Tables have `tenant_id`, but row-level security is not on yet (the next part of phase 3). Keep the API on localhost.
 
 ## Tests
 
@@ -75,6 +160,10 @@ uv run pytest
 ```
 
 `tests/test_repository_contract.py` runs the same checks against the mock and against the real API on the `learntrack_test` database. The API half is skipped when PostgreSQL isn't running. Point `LEARNTRACK_TEST_DATABASE_URL` elsewhere if needed.
+
+`tests/test_jobs.py` checks the queue against PostgreSQL: dedupe, concurrent claims, leases, retries, `NOTIFY` and the handlers. It never calls the real ECB.
+
+`tests/test_auth.py` runs the whole sign-in flow against the mock provider. It is skipped unless `docker compose --profile oidc up -d` is running.
 
 ## Layout
 
@@ -86,9 +175,12 @@ uv run pytest
 | `app_ui/data/mock_repo.py`, `app_ui/data/api_repo.py` | Fixture-backed and HTTP implementations |
 | `backend/domain/` | Pure business rules: enums, CPE rule profiles (ISC2 first), FX, workspace logic shared by both modes |
 | `backend/api/` | FastAPI app (`/api/v1/...`) and request schemas |
+| `backend/jobs/`, `backend/worker.py`, `backend/scheduler.py` | Job queue, job handlers (ECB FX, expiry alerts, maintenance), worker and scheduler processes |
+| `backend/auth/` | OIDC sign-in: PKCE and token crypto, provider client, sessions, `/auth/*` routes |
 | `backend/services/store.py` | Database operations for one signed-in user |
 | `backend/models/`, `backend/migrations/` | SQLAlchemy models and the Alembic schema (uuidv7 keys, BYTEA evidence vault) |
 | `backend/seed.py`, `fixtures/` | Demo data |
 | `tests/` | Domain rules, grid conversion, mock repo, and mock-vs-API contract tests |
 
+CPE rules come from one profile per certifying body: ISC2, ISACA and PMI (PDUs). The ISACA numbers follow ISACA's CPE Policy (2026 edition), and the PMI numbers follow the CCR Handbook (April 2026). See ADR-07 for what is not modelled.
 ISC2 numbers that the requirements do not state (cycle totals, Group A minimums, book and article caps) are placeholders in `backend/domain/cpe_rules.py`. Check them against the current ISC2 CPE handbook.

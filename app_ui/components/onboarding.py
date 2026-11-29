@@ -32,11 +32,16 @@ def _stepper(step: int) -> None:
     st.progress((step + 1) / len(STEPS))
 
 
-def _step_about(a: Answers) -> list[str]:
+def _step_about(a: Answers, organisation: str | None = None) -> list[str]:
     st.markdown("#### About you")
     a.name = st.text_input("What should we call you?", value=a.name, max_chars=200, placeholder="e.g. Sam Kowalski", key="ob_name")
     a.headline = st.text_input("Role or headline (optional)", value=a.headline, max_chars=200,
                                placeholder="e.g. Security engineer, cloud and identity", key="ob_headline")
+    if organisation:
+        # A team setting in an organisation workspace (ADR-18): shown, not chosen.
+        st.markdown(f"Base currency :blue-badge[{a.base}]")
+        st.caption(f"Set for everyone at {organisation} by its Tenant Admin. Costs keep their own currency.")
+        return [] if a.name.strip() else ["Please tell us what to call you."]
     a.base = st.segmented_control("Base currency", CCYS, default=a.base, selection_mode="single", key="ob_base",
                                   help="Every cost keeps its original currency. Budgets and totals are shown in "
                                        "this one.") or a.base
@@ -139,7 +144,9 @@ def _create(repo: Any, a: Answers) -> None:
 def render(repo: Any, profile: dict[str, Any], today: date, explore_persona: str | None,
            on_explore: Any) -> None:
     key = f"ob_{repo.persona_id}"
-    a: Answers = st.session_state.setdefault(key, Answers(base=profile.get("base_currency") or "EUR"))
+    # A signed-in user may already have a name from their sign-in provider; start from it.
+    a: Answers = st.session_state.setdefault(key, Answers(name=profile.get("display_name") or "",
+                                                          base=profile.get("base_currency") or "EUR"))
     step: int = st.session_state.setdefault(f"{key}_step", 0)
     transcript = repo.preview_transcript_import()
 
@@ -150,7 +157,8 @@ def render(repo: Any, profile: dict[str, Any], today: date, explore_persona: str
         _stepper(step)
         with st.container(border=True):
             if step == 0:
-                problems = _step_about(a)
+                problems = _step_about(a, profile.get("tenant_name") if profile.get("tenant_kind") == "corporate"
+                                        else None)
             elif step == 1:
                 problems = _step_certs(a, today, transcript)
             elif step == 2:

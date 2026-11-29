@@ -1,0 +1,134 @@
+{
+  "profile": {
+    "id": "riley",
+    "display_name": "Riley Chen",
+    "headline": "Security team manager · Manager / Auditor",
+    "base_currency": "EUR",
+    "bodies": [
+      "ISC2"
+    ],
+    "onboarded": true,
+    "tenant": "kestrel",
+    "role": "manager",
+    "cost_center": "SEC"
+  },
+  "activities": [
+    {
+      "id": "ri-a01",
+      "code": "SC-200",
+      "title": "SC-200 Security Operations Analyst",
+      "activity_type": "exam",
+      "delivery_method": "Online Self-Paced",
+      "level": "Intermediate",
+      "knowledge_area": "Operations",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-01-15",
+      "end_date": "2026-03-10",
+      "exam_date": "2026-03-10",
+      "duration_minutes": 180,
+      "actual_minutes": 200,
+      "cost_amount": 165,
+      "cost_currency": "USD",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    },
+    {
+      "id": "ri-a02",
+      "code": "MGMT-1",
+      "title": "Leading security teams workshop",
+      "activity_type": "workshop",
+      "delivery_method": "Online Instructor-Led",
+      "level": "Intermediate",
+      "knowledge_area": "Strategy",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-05-12",
+      "end_date": "2026-05-13",
+      "exam_date": null,
+      "duration_minutes": 960,
+      "actual_minutes": 960,
+      "cost_amount": 1200,
+      "cost_currency": "EUR",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    },
+    {
+      "id": "ri-a03",
+      "code": "SANS-504",
+      "title": "SANS SEC504 Incident handling",
+      "activity_type": "course",
+      "delivery_method": "Online Self-Paced",
+      "level": "Intermediate",
+      "knowledge_area": "Operations",
+      "status": "planned",
+      "priority": 1,
+      "start_date": "2027-02-01",
+      "end_date": null,
+      "exam_date": null,
+      "duration_minutes": 2160,
+      "actual_minutes": null,
+      "cost_amount": 8500,
+      "cost_currency": "USD",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    }
+  ],
+  "credentials": [
+    {
+      "id": "ri-c01",
+      "cert_id": "SC-200",
+      "name": "Microsoft Certified: Security Operations Analyst Associate",
+      "issuer": "Microsoft",
+      "kind": "certification",
+      "credential_number": "DEMO-RI-01",
+      "earned": "2026-03-10",
+      "expires": "2027-03-10",
+      "source": "manual",
+      "badge_url": ""
+    },
+    {
+      "id": "ri-c02",
+      "cert_id": "CISSP",
+      "name": "CISSP – Certified Information Systems Security Professional",
+      "issuer": "ISC2",
+      "kind": "certification",
+      "credential_number": "DEMO-RI-02",
+      "earned": "2021-09-01",
+      "expires": "2027-12-31",
+      "source": "manual",
+      "badge_url": ""
+    }
+  ],
+  "cycles": [
+    {
+      "credential": "CISSP",
+      "body": "ISC2",
+      "membership": "member",
+      "start": "2025-01-01",
+      "end": "2027-12-31",
+      "amf_amount": 135,
+      "amf_currency": "USD",
+      "amf_due": "2027-01-01",
+      "amf_paid": true
+    }
+  ],
+  "passed_exams": [
+    "SC-200"
+  ],
+  "cpe_entries": [
+    {
+      "id": "ri-e01",
+      "title": "Leading security teams workshop",
+      "category": "course",
+      "group": "A",
+      "credits": 16,
+      "activity_date": "2026-05-13",
+      "credential": "CISSP",
+      "exam_code": null,
+      "summary": "",
+      "activity_id": "ri-a02"
+    }
+  ],
+  "evidence": []
+}

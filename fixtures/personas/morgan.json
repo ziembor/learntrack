@@ -1,0 +1,166 @@
+{
+  "profile": {
+    "id": "morgan",
+    "display_name": "Morgan Reyes",
+    "headline": "Head of security · Kestrel Labs Tenant Admin",
+    "base_currency": "EUR",
+    "bodies": [
+      "ISC2"
+    ],
+    "onboarded": true,
+    "tenant": "kestrel",
+    "role": "tenant_admin",
+    "cost_center": "SEC"
+  },
+  "activities": [
+    {
+      "id": "mo-a01",
+      "code": "CISM",
+      "title": "CISM exam",
+      "activity_type": "exam",
+      "delivery_method": "In-Person",
+      "level": "Advanced",
+      "knowledge_area": "Strategy",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-02-01",
+      "end_date": "2026-04-20",
+      "exam_date": "2026-04-20",
+      "duration_minutes": 240,
+      "actual_minutes": 240,
+      "cost_amount": 760,
+      "cost_currency": "USD",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    },
+    {
+      "id": "mo-a02",
+      "code": "RSA-26",
+      "title": "RSA Conference 2026",
+      "activity_type": "conference",
+      "delivery_method": "In-Person",
+      "level": "Intermediate",
+      "knowledge_area": "Strategy",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-04-27",
+      "end_date": "2026-04-30",
+      "exam_date": null,
+      "duration_minutes": 960,
+      "actual_minutes": 900,
+      "cost_amount": 2100,
+      "cost_currency": "EUR",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    },
+    {
+      "id": "mo-a03",
+      "code": "AIGOV",
+      "title": "AI governance for security leaders",
+      "activity_type": "course",
+      "delivery_method": "Online Self-Paced",
+      "level": "Intermediate",
+      "knowledge_area": "AI",
+      "status": "it-happens-now",
+      "priority": 2,
+      "start_date": "2026-10-01",
+      "end_date": null,
+      "exam_date": null,
+      "duration_minutes": 600,
+      "actual_minutes": null,
+      "cost_amount": 450,
+      "cost_currency": "EUR",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    },
+    {
+      "id": "mo-a04",
+      "code": "BOOK-TM",
+      "title": "Threat Modeling (book)",
+      "activity_type": "book",
+      "delivery_method": "Online Self-Paced",
+      "level": "Intermediate",
+      "knowledge_area": "Security",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-01-10",
+      "end_date": "2026-03-01",
+      "exam_date": null,
+      "duration_minutes": 720,
+      "actual_minutes": 600,
+      "cost_amount": null,
+      "cost_currency": null,
+      "funding_source": null,
+      "pathway": ""
+    }
+  ],
+  "credentials": [
+    {
+      "id": "mo-c01",
+      "cert_id": "CISSP",
+      "name": "CISSP – Certified Information Systems Security Professional",
+      "issuer": "ISC2",
+      "kind": "certification",
+      "credential_number": "DEMO-MO-01",
+      "earned": "2019-06-01",
+      "expires": "2027-12-31",
+      "source": "manual",
+      "badge_url": ""
+    },
+    {
+      "id": "mo-c02",
+      "cert_id": "CISM",
+      "name": "CISM – Certified Information Security Manager",
+      "issuer": "ISACA",
+      "kind": "certification",
+      "credential_number": "DEMO-MO-02",
+      "earned": "2026-04-20",
+      "expires": "2029-04-30",
+      "source": "manual",
+      "badge_url": ""
+    }
+  ],
+  "cycles": [
+    {
+      "credential": "CISSP",
+      "body": "ISC2",
+      "membership": "member",
+      "start": "2025-01-01",
+      "end": "2027-12-31",
+      "amf_amount": 135,
+      "amf_currency": "USD",
+      "amf_due": "2027-01-01",
+      "amf_paid": true
+    }
+  ],
+  "passed_exams": [
+    "CISM"
+  ],
+  "cpe_entries": [
+    {
+      "id": "mo-e01",
+      "title": "RSA Conference 2026",
+      "category": "conference",
+      "group": "A",
+      "credits": 24,
+      "activity_date": "2026-04-30",
+      "credential": "CISSP",
+      "exam_code": null,
+      "summary": "",
+      "activity_id": "mo-a02"
+    },
+    {
+      "id": "mo-e02",
+      "title": "Threat Modeling (book)",
+      "category": "book",
+      "group": "A",
+      "credits": 5,
+      "activity_date": "2026-03-01",
+      "credential": "CISSP",
+      "exam_code": null,
+      "summary": "",
+      "activity_id": "mo-a04"
+    }
+  ],
+  "evidence": []
+}

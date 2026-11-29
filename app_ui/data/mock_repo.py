@@ -15,7 +15,9 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from app_ui.data.mock_team import MockTeamMixin
 from backend import fixtures
+from backend.domain.alerts import expiry_notification
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import CycleProgress, ValidationResult
 
@@ -26,7 +28,7 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}{uuid.uuid4().hex[:8]}"
 
 
-class MockRepository:
+class MockRepository(MockTeamMixin):
     def __init__(self, store: dict, persona_id: str, today: date) -> None:
         if persona_id not in store:
             state = copy.deepcopy(fixtures.persona(persona_id))
@@ -35,6 +37,7 @@ class MockRepository:
         self._s: Record = store[persona_id]
         self._store = store
         self.persona_id = persona_id
+        self.auth_mode = "mock"
         self.today = today
 
     # ---- identity / profile -------------------------------------------------
@@ -42,11 +45,14 @@ class MockRepository:
         return [fixtures.persona(pid)["profile"] | {"id": pid} for pid in fixtures.persona_ids()]
 
     def get_profile(self) -> Record:
-        return self._s["profile"]
+        return self._decorate_profile(self._s["profile"])
 
     def update_profile(self, **fields: Any) -> Record:
+        org = self._org()
+        if org and fields.get("base_currency", org["base_currency"]) != org["base_currency"]:
+            raise PermissionError("Your organisation's base currency is set by its Tenant Admin.")
         self._s["profile"].update(fields)
-        return self._s["profile"]
+        return self.get_profile()
 
     def reset(self) -> None:
         self._store.pop(self.persona_id, None)
@@ -214,8 +220,47 @@ class MockRepository:
     def fx_info(self) -> Record:
         return fixtures.fx_rates()
 
+    # ---- background work / notifications (no worker in the prototype) ---------------
+    def refresh_fx(self) -> Record:
+        fx = fixtures.fx_rates()
+        job = {"id": "demo-fx", "kind": "fx.sync", "status": "done", "attempts": 1, "max_attempts": 1,
+               "run_at": None, "created_at": None, "finished_at": None, "last_error": None,
+               "result": {"as_of": fx["as_of"], "rates": fx["rates"], "note": "Demo data: rates are not fetched."}}
+        self._s["last_fx_job"] = job
+        return job
+
+    def last_fx_sync(self) -> Record | None:
+        return self._s.get("last_fx_job")
+
+    def get_job(self, job_id: str) -> Record:
+        job = self._s.get("last_fx_job")
+        if not job or job["id"] != job_id:
+            raise KeyError(job_id)
+        return job
+
+    def list_notifications(self, unread_only: bool = False) -> list[Record]:
+        """What the daily alert job would have created, computed live from the demo credentials."""
+        read = set(self._s.setdefault("read_notifications", []))
+        out = []
+        for c in self._s["credentials"]:
+            n = expiry_notification(c, self.today)
+            if n is None:
+                continue
+            nid = f"n-{c['id']}-{n['threshold']}"
+            if unread_only and nid in read:
+                continue
+            out.append(n | {"id": nid, "created_at": self.today.isoformat(), "read": nid in read})
+        return sorted(out, key=lambda n: n["due_date"])
+
+    def mark_notifications_read(self, ids: list[str] | None = None) -> int:
+        read = self._s.setdefault("read_notifications", [])
+        unread = [n["id"] for n in self.list_notifications(unread_only=True)]
+        targets = [i for i in unread if ids is None or i in ids]
+        read.extend(targets)
+        return len(targets)
+
     def spend_summary(self, year: int | None = None) -> list[Record]:
-        return ws.spend_rows(self._s["activities"], self._s["profile"]["base_currency"], self.fx_info()["rates"], year)
+        return ws.spend_rows(self._s["activities"], self.get_profile()["base_currency"], self.fx_info()["rates"], year)
 
     def export_json(self) -> str:
         data = {k: v for k, v in self._s.items() if k != "blobs"}

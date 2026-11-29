@@ -13,13 +13,31 @@ import streamlit as st  # noqa: E402
 
 from app_ui.components import onboarding as onboarding_wizard  # noqa: E402
 from app_ui.components import sidebar  # noqa: E402
-from app_ui.data.repository import get_repo, today  # noqa: E402
+from app_ui.data.repository import auth_config, get_repo, today  # noqa: E402
 
 st.set_page_config(page_title="LearnTrack", page_icon="🎓", layout="wide")
 
 repo = get_repo()
-profile = repo.get_profile()
 HERE = Path(__file__).parent
+
+if repo.auth_mode == "oidc":
+    from app_ui.components import signin  # noqa: E402
+    from app_ui.data.api_repo import NotSignedIn  # noqa: E402
+
+    try:
+        profile = repo.get_profile() if repo.session_id else None
+    except NotSignedIn:
+        profile, reason = None, "Your session has ended. Sign in again to continue."
+    else:
+        reason = None
+    if profile is None:
+        def sign_in() -> None:
+            signin.render(auth_config(), reason)
+
+        st.navigation([st.Page(sign_in, title="Sign in", icon="🔐")], position="hidden").run()
+        st.stop()
+else:
+    profile = repo.get_profile()
 
 
 def _switch_persona() -> None:
@@ -36,6 +54,21 @@ def onboarding() -> None:
     onboarding_wizard.render(repo, profile, today(), demo, _explore)
 
 
+def _organisation_pages() -> dict[str, list]:
+    """Pages by role (ADR-18). Navigation only hides them: the API checks the role on every call."""
+    from backend.domain.team import has_role
+
+    pages = []
+    if profile.get("tenant_kind") == "corporate" and has_role(profile.get("role", ""), "manager"):
+        pages.append(st.Page(HERE / "pages/06_team.py", title="Team", icon="👥", url_path="team"))
+        if has_role(profile["role"], "tenant_admin"):
+            pages.append(st.Page(HERE / "pages/07_organisation.py", title="Organisation", icon="🏢",
+                                 url_path="organisation"))
+    if profile.get("is_platform_admin"):
+        pages.append(st.Page(HERE / "pages/08_platform.py", title="Platform", icon="🛰️", url_path="platform"))
+    return {"Organisation": pages} if pages else {}
+
+
 if not profile.get("onboarded"):
     nav = st.navigation([st.Page(onboarding, title="Welcome", icon="👋")])
 else:
@@ -50,7 +83,9 @@ else:
             "Workspace": [
                 st.Page(HERE / "pages/05_admin.py", title="Settings", icon="⚙️", url_path="settings"),
             ],
+            **_organisation_pages(),
         }
     )
-sidebar.render(repo, profile, today(), _switch_persona)  # after st.navigation: it links to pages
+sidebar.render(repo, profile, today(), _switch_persona,
+               auth_config() if repo.auth_mode == "oidc" else None)  # after st.navigation: it links to pages
 nav.run()
