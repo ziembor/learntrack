@@ -161,6 +161,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             return JSONResponse({"detail": "CPE claim rejected", "errors": exc.args[0]}, status_code=422)
 
+    @app.post(f"{API}/cpe/entries/{{entry_id}}/validate")
+    async def cpe_validate_edit(entry_id: str, body: CpeEntryIn, store: Store) -> dict[str, Any]:
+        return ws.validation_to_dict(await store.validate_cpe_edit(entry_id, body.model_dump(mode="json")))
+
+    @app.put(f"{API}/cpe/entries/{{entry_id}}")
+    async def cpe_update(entry_id: str, body: CpeEntryIn, store: Store) -> Any:
+        try:
+            return await store.update_cpe_entry(entry_id, body.model_dump(mode="json"))
+        except ValueError as exc:
+            return JSONResponse({"detail": "CPE claim rejected", "errors": exc.args[0]}, status_code=422)
+
+    @app.delete(f"{API}/cpe/entries/{{entry_id}}", status_code=204)
+    async def cpe_delete(entry_id: str, store: Store) -> None:
+        await store.delete_cpe_entry(entry_id)
+
+    @app.delete(f"{API}/evidence/{{evidence_id}}", status_code=204)
+    async def evidence_delete(evidence_id: str, store: Store) -> None:
+        await store.delete_evidence(evidence_id)
+
     # ---- evidence ---------------------------------------------------------------
     @app.get(f"{API}/evidence")
     async def evidence(store: Store, entry_id: str | None = Query(None)) -> list[dict[str, Any]]:

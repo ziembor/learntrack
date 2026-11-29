@@ -78,6 +78,25 @@ def validate_cpe(
     )
 
 
+def validate_cpe_edit(
+    entry_id: str,
+    entry: Mapping[str, Any],
+    cycles: Iterable[Mapping[str, Any]],
+    entries: Iterable[Mapping[str, Any]],
+    passed_exams: Iterable[str],
+) -> ValidationResult:
+    """Re-check an edited claim: it is not its own duplicate, and keeping its exam code is not a retake."""
+    entries = list(entries)
+    original = next((e for e in entries if str(e.get("id")) == str(entry_id)), None)
+    if original is None:
+        raise KeyError(entry_id)
+    code = (entry.get("exam_code") or "").strip().upper()
+    passed = list(passed_exams)
+    if code and code == (original.get("exam_code") or "").strip().upper():
+        passed = [p for p in passed if p.strip().upper() != code]
+    return validate_cpe({**entry, "id": str(entry_id)}, cycles, entries, passed)
+
+
 def cycle_summary(
     cycles: Iterable[Mapping[str, Any]], entries: Iterable[Mapping[str, Any]], today: date
 ) -> list[tuple[Record, CycleProgress, Decimal]]:

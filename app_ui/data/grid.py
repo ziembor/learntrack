@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
@@ -65,3 +68,118 @@ def frame_to_records(df: pd.DataFrame) -> list[dict]:
         rec["id"] = rec.get("id") or None
         out.append(rec)
     return out
+
+
+# ---- change review ------------------------------------------------------------------
+COMPARED = ["code", "title", "activity_type", "status", "priority", "delivery_method", "level", "knowledge_area",
+            "start_date", "end_date", "exam_date", "duration_minutes", "actual_minutes", "cost_amount",
+            "cost_currency", "funding_source", "pathway", "comment"]
+FIELD_LABELS = {"code": "Code", "title": "Title", "activity_type": "Type", "status": "Status", "priority": "Priority",
+                "delivery_method": "Delivery", "level": "Level", "knowledge_area": "Area", "start_date": "Start",
+                "end_date": "End", "exam_date": "Exam", "duration_minutes": "Expected h", "actual_minutes": "Real h",
+                "cost_amount": "Cost", "cost_currency": "Currency", "funding_source": "Funded by",
+                "pathway": "Pathway", "comment": "Comment"}
+
+
+@dataclass
+class GridChanges:
+    added: list[dict] = field(default_factory=list)
+    changed: list[tuple[dict, dict]] = field(default_factory=list)  # (original activity, {field: new value})
+    deleted: list[dict] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def dirty(self) -> bool:
+        return bool(self.added or self.changed or self.deleted or self.errors)
+
+    def summary(self) -> str:
+        parts = [f"{len(self.changed)} edited" if self.changed else "", f"{len(self.added)} new" if self.added else "",
+                 f"{len(self.deleted)} to delete" if self.deleted else ""]
+        return " · ".join(p for p in parts if p) or "No changes"
+
+
+def _same(a: Any, b: Any) -> bool:
+    a = None if a == "" else a
+    b = None if b == "" else b
+    if isinstance(a, str) and isinstance(b, str):
+        return a.strip() == b.strip()
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-9
+    return a == b
+
+
+def _row_problems(rec: dict, name: str) -> list[str]:
+    out = []
+    if not rec.get("activity_type"):
+        out.append(f"{name}: choose a type.")
+    if not rec.get("status"):
+        out.append(f"{name}: choose a status.")
+    start, end = rec.get("start_date"), rec.get("end_date")
+    if start and end and end < start:
+        out.append(f"{name}: the end date {end} is before the start date {start}.")
+    if (rec.get("cost_amount") or 0) > 0 and not rec.get("cost_currency"):
+        out.append(f"{name}: a cost needs a currency.")
+    return out
+
+
+def _blank(row: dict) -> bool:
+    return all(_clean(v) in (None, "") for k, v in row.items() if k not in ("priority", "status", "hours", "activity_type", "cost_currency"))  # defaults
+
+
+def grid_changes(original: list[dict], edited: pd.DataFrame) -> GridChanges:
+    """Compare the editor's frame with the activities it was built from: only real changes, plus problems."""
+    by_id = {a["id"]: a for a in original}
+    before = {r["id"]: r for r in frame_to_records(activities_to_frame(original))}
+    out = GridChanges()
+    seen: set[str] = set()
+    for i, row in enumerate(edited.to_dict("records"), start=1):
+        rid = _clean(row.get("id")) or None
+        title = str(_clean(row.get("title")) or "").strip()
+        if rid in by_id:
+            seen.add(rid)
+            name = f"“{by_id[rid]['title']}”"
+            if not title:
+                out.errors.append(f"{name}: the title cannot be empty. To remove the item, delete its row.")
+                continue
+            rec = frame_to_records(pd.DataFrame([row]))[0]
+            diff = {k: rec[k] for k in COMPARED if not _same(before[rid].get(k), rec.get(k))}
+            if diff:
+                out.changed.append((by_id[rid], diff))
+                out.errors.extend(_row_problems(rec, name))
+        elif _blank(row):
+            continue  # an empty row the editor added; ignore it
+        elif not title:
+            out.errors.append(f"New row {i}: give it a title.")
+        else:
+            rec = frame_to_records(pd.DataFrame([row]))[0]
+            rec["id"] = None
+            out.added.append(rec)
+            out.errors.extend(_row_problems(rec, f"New “{title}”"))
+    out.deleted = [a for a in original if a["id"] not in seen]
+    return out
+
+
+def _show(field_name: str, v: Any) -> str:
+    if v is None or v == "":
+        return "—"
+    if field_name == "priority":
+        return PRIORITY_LABELS.get(int(v), str(v))
+    if field_name in ("duration_minutes", "actual_minutes"):
+        return f"{v / 60:g} h"
+    if field_name == "comment":
+        return "…" if len(str(v)) > 30 else str(v)
+    if isinstance(v, float):
+        return f"{v:g}"
+    return str(v)
+
+
+def describe_change(original: dict, fields: dict) -> str:
+    """One line per edited item, e.g. "Status: planned → paid · Real h: — → 2 h"."""
+    return " · ".join(f"{FIELD_LABELS.get(k, k)}: {_show(k, original.get(k))} → {_show(k, v)}"
+                      for k, v in fields.items())
+
+
+def grid_fingerprint(activities: list[dict]) -> str:
+    """Changes whenever the rows behind the editor change; pending edits are positional and must not be re-applied."""
+    payload = json.dumps([[a.get(k) for k in ["id", *COMPARED]] for a in activities], default=str, sort_keys=False)
+    return hashlib.sha1(payload.encode()).hexdigest()[:10]

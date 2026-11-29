@@ -145,6 +145,38 @@ class MockRepository:
         self._s["cpe_entries"].append(rec)
         return rec
 
+    def validate_cpe_edit(self, entry_id: str, entry: Record) -> ValidationResult:
+        return ws.validate_cpe_edit(entry_id, entry, self._s["cycles"], self._s["cpe_entries"],
+                                    self._s["passed_exams"])
+
+    def update_cpe_entry(self, entry_id: str, entry: Record) -> Record:
+        result = self.validate_cpe_edit(entry_id, entry)  # KeyError for an unknown id
+        if not result.ok:
+            raise ValueError(result.errors)
+        rec = next(e for e in self._s["cpe_entries"] if e["id"] == entry_id)
+        rec.update({k: v for k, v in entry.items() if k != "id"})
+        rec["credits"] = float(result.credits)
+        rec["activity_date"] = str(ws.to_date(rec["activity_date"]))
+        return rec
+
+    def delete_cpe_entry(self, entry_id: str) -> None:
+        if not any(e["id"] == entry_id for e in self._s["cpe_entries"]):
+            raise KeyError(entry_id)
+        self._s["cpe_entries"] = [e for e in self._s["cpe_entries"] if e["id"] != entry_id]
+        self._s["evidence"] = [f for f in self._s["evidence"] if f["entry_id"] != entry_id]  # like ON DELETE CASCADE
+        self._drop_unused_blobs()
+
+    def delete_evidence(self, evidence_id: str) -> None:
+        if not any(f["id"] == evidence_id for f in self._s["evidence"]):
+            raise KeyError(evidence_id)
+        self._s["evidence"] = [f for f in self._s["evidence"] if f["id"] != evidence_id]
+        self._drop_unused_blobs()
+
+    def _drop_unused_blobs(self) -> None:
+        used = {f["sha256"] for f in self._s["evidence"]}
+        for sha in [s for s in self._s["blobs"] if s not in used]:
+            del self._s["blobs"][sha]
+
     def list_evidence(self, entry_id: str | None = None) -> list[Record]:
         ev = self._s["evidence"]
         return [e for e in ev if e["entry_id"] == entry_id] if entry_id else ev

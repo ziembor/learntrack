@@ -167,3 +167,49 @@ def test_export(repo):
 
     data = json.loads(repo.export_json())
     assert {"profile", "activities", "credentials", "cycles", "cpe_entries", "evidence"} <= set(data)
+
+
+def test_cpe_claim_edit_and_delete(repo):
+    entries = repo.list_cpe_entries()
+    claim = next(e for e in entries if e["title"] == "Zero-trust network segmentation rollout")
+    total_before = sum(e["credits"] for e in entries)
+    original_credits = claim["credits"]
+
+    # An unchanged claim is not its own duplicate; credits are rounded like a new claim.
+    same = {k: claim[k] for k in ("title", "category", "group", "credits", "activity_date", "credential",
+                                  "exam_code", "summary")}
+    assert repo.validate_cpe_edit(claim["id"], same).ok
+    updated = repo.update_cpe_entry(claim["id"], same | {"credits": 8.3, "group": "B"})
+    assert updated["credits"] == 8.25 and updated["group"] == "B"
+    total_before += 8.25 - original_credits
+    assert next(e for e in repo.list_cpe_entries() if e["id"] == claim["id"])["credits"] == 8.25
+
+    # Rule violations are rejected and change nothing.
+    with pytest.raises(ValueError):
+        repo.update_cpe_entry(claim["id"], same | {"credits": 99})
+    other = next(e for e in entries if e["id"] != claim["id"])
+    dup = same | {k: other[k] for k in ("title", "activity_date", "category", "credential")}
+    assert any("Duplicate" in err for err in repo.validate_cpe_edit(claim["id"], dup).errors)
+
+    # Deleting removes the claim and its evidence.
+    repo.attach_evidence(claim["id"], "proof.pdf", "application/pdf", b"%PDF-1.4 proof")
+    assert repo.list_evidence(claim["id"])
+    repo.delete_cpe_entry(claim["id"])
+    left = repo.list_cpe_entries()
+    assert all(e["id"] != claim["id"] for e in left)
+    assert sum(e["credits"] for e in left) == pytest.approx(total_before - 8.25)
+    assert not [f for f in repo.list_evidence() if f["entry_id"] == claim["id"]]
+    with pytest.raises(KeyError):
+        repo.delete_cpe_entry(claim["id"])
+
+
+def test_remove_one_evidence_file(repo):
+    claim = repo.list_cpe_entries()[0]
+    a = repo.attach_evidence(claim["id"], "a.pdf", "application/pdf", b"%PDF-1.4 a")
+    b = repo.attach_evidence(claim["id"], "b.pdf", "application/pdf", b"%PDF-1.4 b")
+    repo.delete_evidence(a["id"])
+    ids = {f["id"] for f in repo.list_evidence(claim["id"])}
+    assert a["id"] not in ids and b["id"] in ids
+    assert repo.get_evidence_payload(b["id"]) == b"%PDF-1.4 b"
+    with pytest.raises(KeyError):
+        repo.delete_evidence(a["id"])

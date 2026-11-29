@@ -20,6 +20,36 @@ def unclaimed_activities(activities: Iterable[Record], entries: Iterable[Record]
             and str(a["title"]).strip().lower() not in titles]
 
 
+CHANGE_LABELS = {"title": "Activity", "category": "Category", "group": "Group", "credits": "Credits",
+                 "activity_date": "Date", "credential": "Certification", "exam_code": "Exam code",
+                 "summary": "Summary"}
+
+
+def _norm(field: str, value: Any) -> Any:
+    if value is None or value == "":
+        return None
+    if field == "credits":
+        return float(value)
+    if field == "activity_date":
+        return str(value)[:10]
+    return str(value).strip() if isinstance(value, str) else value
+
+
+def claim_changes(original: Record, edited: Record) -> list[str]:
+    """Readable list of what an edit changes, e.g. "Credits: 2 → 3". Empty when nothing changed."""
+    out = []
+    for field, label in CHANGE_LABELS.items():
+        old, new = _norm(field, original.get(field)), _norm(field, edited.get(field))
+        if old == new:
+            continue
+        if field == "summary":
+            out.append(f"{label} {'added' if old is None else 'removed' if new is None else 'rewritten'}")
+        else:
+            fmt = (lambda v: "—" if v is None else f"{v:g}" if isinstance(v, float) else str(v))
+            out.append(f"{label}: {fmt(old)} → {fmt(new)}")
+    return out
+
+
 def _safe(name: str, limit: int = 60) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
     return (cleaned or "file")[:limit]

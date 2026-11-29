@@ -63,7 +63,8 @@ future_expiries = sorted(
 )
 if future_expiries:
     d, c = future_expiries[0]
-    k2.metric("Next expiry", f"{(d - today).days} days", c["cert_id"], delta_color="off", delta_arrow="off",
+    left = (d - today).days
+    k2.metric("Next expiry", f"{left} days" if left < 100 else f"{round(left / 30.44)} mo", c["cert_id"], delta_color="off", delta_arrow="off",
               border=True, help=f"{c['name']} expires {d:%d %b %Y}")
 else:
     k2.metric("Next expiry", "—", border=True)

@@ -276,6 +276,56 @@ class WorkspaceStore:
         await self.s.flush()
         return entry_dict(row)
 
+    async def validate_cpe_edit(self, entry_id: Any, entry: Record) -> ValidationResult:
+        await self._entry(entry_id)  # NotFound outside this user's scope
+        return ws.validate_cpe_edit(str(entry_id), entry, await self.list_cycles(), await self.list_cpe_entries(),
+                                    await self.passed_exams())
+
+    async def update_cpe_entry(self, entry_id: Any, entry: Record) -> Record:
+        result = await self.validate_cpe_edit(entry_id, entry)
+        if not result.ok:
+            raise ValueError(result.errors)
+        row = await self._entry(entry_id)
+        row.credential, row.title, row.category = entry["credential"], entry["title"].strip(), entry["category"]
+        row.cpe_group, row.credits = entry.get("group", "A"), result.credits
+        row.activity_date = ws.to_date(entry["activity_date"])
+        row.exam_code, row.summary = entry.get("exam_code") or None, entry.get("summary") or ""
+        if "activity_id" in entry:
+            row.activity_id = (await self._activity(entry["activity_id"])).id if entry["activity_id"] else None
+        await self.s.flush()
+        return entry_dict(row)
+
+    async def delete_cpe_entry(self, entry_id: Any) -> None:
+        row = await self._entry(entry_id)
+        blob_ids = set(await self.s.scalars(select(EvidenceFile.blob_id).where(EvidenceFile.entry_id == row.id)))
+        await self.s.delete(row)  # evidence_files rows go with it (ON DELETE CASCADE)
+        await self.s.flush()
+        await self._drop_unused_blobs(blob_ids)
+
+    async def delete_evidence(self, evidence_id: Any) -> None:
+        f = await self.s.scalar(
+            select(EvidenceFile)
+            .join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
+            .where(EvidenceFile.id == _uuid(evidence_id), EvidenceFile.tenant_id == self.tenant.id,
+                   CpeEntry.user_id == self.user.id)
+        )
+        if f is None:
+            raise NotFound(evidence_id)
+        blob_id = f.blob_id
+        await self.s.delete(f)
+        await self.s.flush()
+        await self._drop_unused_blobs({blob_id})
+
+    async def _drop_unused_blobs(self, blob_ids: set[Any]) -> None:
+        """Blobs are shared by hash inside a tenant: delete one only when no file points at it any more."""
+        for blob_id in {b for b in blob_ids if b is not None}:
+            still_used = await self.s.scalar(select(EvidenceFile.id).where(EvidenceFile.blob_id == blob_id).limit(1))
+            if still_used is None:
+                blob = await self.s.get(EvidenceBlob, blob_id)
+                if blob is not None:
+                    await self.s.delete(blob)
+        await self.s.flush()
+
     async def _entry(self, entry_id: Any) -> CpeEntry:
         row = await self.s.scalar(self._scope(CpeEntry).where(CpeEntry.id == _uuid(entry_id)))
         if row is None:

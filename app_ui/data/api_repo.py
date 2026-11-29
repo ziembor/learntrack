@@ -138,6 +138,25 @@ class ApiRepository:
             raise ValueError(r.json()["errors"])
         return self._check(r).json()
 
+    def validate_cpe_edit(self, entry_id: str, entry: Record) -> ValidationResult:
+        r = self._c.post(f"{API}/cpe/entries/{entry_id}/validate", json=self._entry_body(entry),
+                         headers=self._headers())
+        return ws.validation_from_dict(self._check(r).json())
+
+    def update_cpe_entry(self, entry_id: str, entry: Record) -> Record:
+        self._memo.clear()
+        body = {k: v for k, v in self._entry_body(entry).items() if k != "id"}
+        r = self._c.put(f"{API}/cpe/entries/{entry_id}", json=body, headers=self._headers())
+        if r.status_code == 422 and "errors" in r.json():
+            raise ValueError(r.json()["errors"])
+        return self._check(r).json()
+
+    def delete_cpe_entry(self, entry_id: str) -> None:
+        self._send("DELETE", f"/cpe/entries/{entry_id}")
+
+    def delete_evidence(self, evidence_id: str) -> None:
+        self._send("DELETE", f"/evidence/{evidence_id}")
+
     def list_evidence(self, entry_id: str | None = None) -> list[Record]:
         return self._get("/evidence", entry_id=entry_id)
 
