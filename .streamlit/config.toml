@@ -1,0 +1,3 @@
+[server]
+# Matches LEARNTRACK_MAX_UPLOAD_BYTES on the API (15 MB per evidence file).
+maxUploadSize = 15

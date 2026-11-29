@@ -1,0 +1,429 @@
+"""Database-backed workspace operations for one signed-in user.
+
+Method names and record shapes mirror ``app_ui.data.repository.Repository`` so the
+HTTP layer stays thin and the UI sees the same data in mock and API mode.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend import fixtures
+from backend.domain import workspace as ws
+from backend.domain.cpe_rules import ValidationResult
+from backend.models import (
+    CpeCycle,
+    CpeEntry,
+    Credential,
+    EvidenceBlob,
+    EvidenceFile,
+    FxRate,
+    LearningActivity,
+    PassedExam,
+    Tenant,
+    User,
+)
+
+Record = dict[str, Any]
+
+ACTIVITY_FIELDS = (
+    "code", "title", "activity_type", "delivery_method", "level", "knowledge_area", "status", "priority",
+    "duration_minutes", "actual_minutes", "cost_amount", "cost_currency", "funding_source", "pathway", "comment",
+    "start_date", "end_date", "exam_date",
+)
+CREDENTIAL_FIELDS = ("cert_id", "name", "issuer", "kind", "credential_number", "earned", "expires", "source", "badge_url")
+DATE_FIELDS = {"start_date", "end_date", "exam_date", "earned", "expires"}
+
+
+class NotFound(KeyError):
+    pass
+
+
+def _iso(v: Any) -> Any:
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, uuid.UUID):
+        return str(v)
+    return v
+
+
+def _uuid(value: Any) -> uuid.UUID:
+    try:
+        return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+    except (ValueError, TypeError) as exc:
+        raise NotFound(value) from exc
+
+
+def activity_dict(a: LearningActivity) -> Record:
+    rec = {"id": str(a.id)} | {f: _iso(getattr(a, f)) for f in ACTIVITY_FIELDS}
+    rec["baseline_cpe"] = _iso(a.baseline_cpe)
+    return rec
+
+
+def credential_dict(c: Credential) -> Record:
+    return {"id": str(c.id)} | {f: _iso(getattr(c, f)) for f in CREDENTIAL_FIELDS}
+
+
+def cycle_dict(c: CpeCycle) -> Record:
+    return {
+        "credential": c.credential, "body": c.body, "membership": c.membership,
+        "start": c.start_date.isoformat(), "end": c.end_date.isoformat(),
+        "amf_amount": float(c.amf_amount), "amf_currency": c.amf_currency,
+        "amf_due": _iso(c.amf_due), "amf_paid": c.amf_paid,
+    }
+
+
+def entry_dict(e: CpeEntry) -> Record:
+    return {
+        "id": str(e.id), "title": e.title, "category": e.category, "group": e.cpe_group,
+        "credits": float(e.credits), "activity_date": e.activity_date.isoformat(), "credential": e.credential,
+        "exam_code": e.exam_code, "summary": e.summary, "activity_id": _iso(e.activity_id),
+    }
+
+
+def evidence_dict(f: EvidenceFile) -> Record:
+    return {
+        "id": str(f.id), "entry_id": str(f.entry_id), "filename": f.filename, "mime": f.mime,
+        "size": f.size_bytes, "sha256": f.sha256_hash, "uploaded_at": f.uploaded_at.isoformat(),
+        "has_payload": f.blob_id is not None,
+    }
+
+
+def _coerce(field: str, value: Any) -> Any:
+    if field in DATE_FIELDS:
+        return ws.to_date(value)
+    if field == "cost_amount" and value is not None:
+        return Decimal(str(value))
+    return value
+
+
+class WorkspaceStore:
+    def __init__(self, session: AsyncSession, user: User, tenant: Tenant, today: date) -> None:
+        self.s = session
+        self.user = user
+        self.tenant = tenant
+        self.today = today
+
+    def _scope(self, model):
+        return select(model).where(model.tenant_id == self.tenant.id, model.user_id == self.user.id)
+
+    # ---- profile ------------------------------------------------------------
+    def profile(self) -> Record:
+        return {
+            "id": self.user.dev_login or str(self.user.id),
+            "display_name": self.user.display_name,
+            "headline": self.user.headline,
+            "base_currency": self.tenant.base_currency,
+            "bodies": list(self.user.bodies or []),
+            "onboarded": self.user.onboarded,
+        }
+
+    async def update_profile(self, fields: Record) -> Record:
+        for key in ("display_name", "headline", "bodies", "onboarded"):
+            if key in fields:
+                setattr(self.user, key, fields[key])
+        if "base_currency" in fields:
+            self.tenant.base_currency = fields["base_currency"]
+        await self.s.flush()
+        return self.profile()
+
+    # ---- roadmap ------------------------------------------------------------
+    async def list_activities(self) -> list[Record]:
+        rows = await self.s.scalars(self._scope(LearningActivity).order_by(LearningActivity.id))
+        return [activity_dict(a) for a in rows]
+
+    async def _activity(self, activity_id: Any) -> LearningActivity:
+        row = await self.s.scalar(self._scope(LearningActivity).where(LearningActivity.id == _uuid(activity_id)))
+        if row is None:
+            raise NotFound(activity_id)
+        return row
+
+    async def upsert_activity(self, data: Record) -> Record:
+        values = {f: _coerce(f, data[f]) for f in ACTIVITY_FIELDS if f in data}
+        if data.get("id"):
+            row = await self._activity(data["id"])
+            for k, v in values.items():
+                setattr(row, k, v)
+        else:
+            row = LearningActivity(tenant_id=self.tenant.id, user_id=self.user.id, **values)
+            self.s.add(row)
+        await self.s.flush()
+        await self.s.refresh(row)
+        return activity_dict(row)
+
+    async def delete_activity(self, activity_id: Any) -> None:
+        row = await self._activity(activity_id)
+        await self.s.delete(row)
+        await self.s.flush()
+
+    # ---- credentials ------------------------------------------------------
+    async def list_credentials(self) -> list[Record]:
+        rows = await self.s.scalars(self._scope(Credential).order_by(Credential.id))
+        return [credential_dict(c) for c in rows]
+
+    async def add_credential(self, data: Record) -> Record:
+        values = {f: _coerce(f, data.get(f)) for f in CREDENTIAL_FIELDS if data.get(f) is not None}
+        row = Credential(tenant_id=self.tenant.id, user_id=self.user.id, **values)
+        self.s.add(row)
+        await self.s.flush()
+        return credential_dict(row)
+
+    async def _credential(self, credential_id: Any) -> Credential:
+        row = await self.s.scalar(self._scope(Credential).where(Credential.id == _uuid(credential_id)))
+        if row is None:
+            raise NotFound(credential_id)
+        return row
+
+    async def update_credential(self, credential_id: Any, fields: Record) -> Record:
+        row = await self._credential(credential_id)
+        for f in CREDENTIAL_FIELDS:
+            if f in fields:
+                setattr(row, f, _coerce(f, fields[f]))
+        await self.s.flush()
+        return credential_dict(row)
+
+    async def delete_credential(self, credential_id: Any) -> None:
+        await self.s.delete(await self._credential(credential_id))
+        await self.s.flush()
+
+    async def passed_exams(self) -> list[str]:
+        return list(await self.s.scalars(select(PassedExam.exam_code).where(PassedExam.user_id == self.user.id)))
+
+    async def preview_transcript_import(self) -> Record:
+        return ws.transcript_preview(
+            await self.list_credentials(), await self.list_activities(), fixtures.transcript_sample()
+        )
+
+    async def apply_import(self) -> Record:
+        # Recompute server-side; never trust a client-supplied diff.
+        preview = await self.preview_transcript_import()
+        passed = set(await self.passed_exams())
+        for c in preview["new_credentials"]:
+            await self.add_credential(ws.credential_from_import(c))
+            if c["kind"] == "certification" and c["cert_id"] not in passed:
+                self.s.add(PassedExam(tenant_id=self.tenant.id, user_id=self.user.id, exam_code=c["cert_id"]))
+        for c in preview["updated_credentials"]:
+            row = await self.s.scalar(self._scope(Credential).where(Credential.cert_id == c["cert_id"]))
+            for k, (_old, new) in c["changes"].items():
+                setattr(row, k, _coerce(k, new))
+        for m in preview["new_activities"]:
+            await self.upsert_activity(ws.activity_from_import(m))
+        await self.s.flush()
+        return {
+            "added": len(preview["new_credentials"]),
+            "updated": len(preview["updated_credentials"]),
+            "activities": len(preview["new_activities"]),
+        }
+
+    # ---- CPE ----------------------------------------------------------------
+    async def list_cycles(self) -> list[Record]:
+        rows = await self.s.scalars(self._scope(CpeCycle).order_by(CpeCycle.start_date))
+        return [cycle_dict(c) for c in rows]
+
+    async def add_cycle(self, data: Record) -> Record:
+        row = CpeCycle(
+            tenant_id=self.tenant.id, user_id=self.user.id, credential=data["credential"],
+            body=data.get("body") or "ISC2", membership=data["membership"],
+            start_date=ws.to_date(data["start"]), end_date=ws.to_date(data["end"]),
+            amf_amount=Decimal(str(data.get("amf_amount") or 0)), amf_currency=data.get("amf_currency") or "USD",
+            amf_due=ws.to_date(data.get("amf_due")), amf_paid=bool(data.get("amf_paid")),
+        )
+        self.s.add(row)
+        await self.s.flush()
+        return cycle_dict(row)
+
+    async def update_cycle(self, credential: str, fields: Record) -> Record:
+        row = await self.s.scalar(self._scope(CpeCycle).where(CpeCycle.credential == credential))
+        if row is None:
+            raise NotFound(credential)
+        if "amf_paid" in fields:
+            row.amf_paid = bool(fields["amf_paid"])
+        if "amf_due" in fields:
+            row.amf_due = ws.to_date(fields["amf_due"])
+        await self.s.flush()
+        return cycle_dict(row)
+
+    async def list_cpe_entries(self) -> list[Record]:
+        rows = await self.s.scalars(self._scope(CpeEntry).order_by(CpeEntry.activity_date, CpeEntry.id))
+        return [entry_dict(e) for e in rows]
+
+    async def validate_cpe(self, entry: Record) -> ValidationResult:
+        return ws.validate_cpe(entry, await self.list_cycles(), await self.list_cpe_entries(), await self.passed_exams())
+
+    async def add_cpe_entry(self, entry: Record) -> Record:
+        result = await self.validate_cpe(entry)
+        if not result.ok:
+            raise ValueError(result.errors)
+        activity_id = None
+        if entry.get("activity_id"):
+            activity_id = (await self._activity(entry["activity_id"])).id
+        row = CpeEntry(
+            tenant_id=self.tenant.id, user_id=self.user.id, credential=entry["credential"],
+            title=entry["title"].strip(), category=entry["category"], cpe_group=entry.get("group", "A"),
+            credits=result.credits, activity_date=ws.to_date(entry["activity_date"]),
+            exam_code=entry.get("exam_code") or None, summary=entry.get("summary") or "", activity_id=activity_id,
+        )
+        self.s.add(row)
+        await self.s.flush()
+        return entry_dict(row)
+
+    async def validate_cpe_edit(self, entry_id: Any, entry: Record) -> ValidationResult:
+        await self._entry(entry_id)  # NotFound outside this user's scope
+        return ws.validate_cpe_edit(str(entry_id), entry, await self.list_cycles(), await self.list_cpe_entries(),
+                                    await self.passed_exams())
+
+    async def update_cpe_entry(self, entry_id: Any, entry: Record) -> Record:
+        result = await self.validate_cpe_edit(entry_id, entry)
+        if not result.ok:
+            raise ValueError(result.errors)
+        row = await self._entry(entry_id)
+        row.credential, row.title, row.category = entry["credential"], entry["title"].strip(), entry["category"]
+        row.cpe_group, row.credits = entry.get("group", "A"), result.credits
+        row.activity_date = ws.to_date(entry["activity_date"])
+        row.exam_code, row.summary = entry.get("exam_code") or None, entry.get("summary") or ""
+        if "activity_id" in entry:
+            row.activity_id = (await self._activity(entry["activity_id"])).id if entry["activity_id"] else None
+        await self.s.flush()
+        return entry_dict(row)
+
+    async def delete_cpe_entry(self, entry_id: Any) -> None:
+        row = await self._entry(entry_id)
+        blob_ids = set(await self.s.scalars(select(EvidenceFile.blob_id).where(EvidenceFile.entry_id == row.id)))
+        await self.s.delete(row)  # evidence_files rows go with it (ON DELETE CASCADE)
+        await self.s.flush()
+        await self._drop_unused_blobs(blob_ids)
+
+    async def delete_evidence(self, evidence_id: Any) -> None:
+        f = await self.s.scalar(
+            select(EvidenceFile)
+            .join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
+            .where(EvidenceFile.id == _uuid(evidence_id), EvidenceFile.tenant_id == self.tenant.id,
+                   CpeEntry.user_id == self.user.id)
+        )
+        if f is None:
+            raise NotFound(evidence_id)
+        blob_id = f.blob_id
+        await self.s.delete(f)
+        await self.s.flush()
+        await self._drop_unused_blobs({blob_id})
+
+    async def _drop_unused_blobs(self, blob_ids: set[Any]) -> None:
+        """Blobs are shared by hash inside a tenant: delete one only when no file points at it any more."""
+        for blob_id in {b for b in blob_ids if b is not None}:
+            still_used = await self.s.scalar(select(EvidenceFile.id).where(EvidenceFile.blob_id == blob_id).limit(1))
+            if still_used is None:
+                blob = await self.s.get(EvidenceBlob, blob_id)
+                if blob is not None:
+                    await self.s.delete(blob)
+        await self.s.flush()
+
+    async def _entry(self, entry_id: Any) -> CpeEntry:
+        row = await self.s.scalar(self._scope(CpeEntry).where(CpeEntry.id == _uuid(entry_id)))
+        if row is None:
+            raise NotFound(entry_id)
+        return row
+
+    # ---- evidence vault -------------------------------------------------------
+    async def list_evidence(self, entry_id: str | None = None) -> list[Record]:
+        q = (
+            select(EvidenceFile)
+            .join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
+            .where(EvidenceFile.tenant_id == self.tenant.id, CpeEntry.user_id == self.user.id)
+            .order_by(EvidenceFile.id)
+        )
+        if entry_id:
+            q = q.where(EvidenceFile.entry_id == _uuid(entry_id))
+        return [evidence_dict(f) for f in await self.s.scalars(q)]
+
+    async def attach_evidence(self, entry_id: str, filename: str, mime: str, payload: bytes) -> Record:
+        entry = await self._entry(entry_id)
+        sha = hashlib.sha256(payload).hexdigest()
+        same = await self.s.scalar(
+            select(EvidenceFile).where(EvidenceFile.entry_id == entry.id, EvidenceFile.sha256_hash == sha)
+        )
+        if same is not None:
+            return evidence_dict(same) | {"deduplicated": True}
+        blob_id, reused = await self._store_blob(sha, payload)
+        row = EvidenceFile(
+            tenant_id=self.tenant.id, entry_id=entry.id, blob_id=blob_id, filename=filename,
+            mime=mime or "application/octet-stream", size_bytes=len(payload), sha256_hash=sha,
+            uploaded_at=self.today,
+        )
+        self.s.add(row)
+        await self.s.flush()
+        return evidence_dict(row) | {"deduplicated": reused}
+
+    async def _store_blob(self, sha: str, payload: bytes) -> tuple[uuid.UUID, bool]:
+        """One blob per (tenant, sha256): identical files are stored once."""
+        existing = await self.s.scalar(
+            select(EvidenceBlob.id).where(EvidenceBlob.tenant_id == self.tenant.id, EvidenceBlob.sha256_hash == sha)
+        )
+        if existing is not None:
+            return existing, True
+        blob = EvidenceBlob(tenant_id=self.tenant.id, sha256_hash=sha, payload=payload)
+        self.s.add(blob)
+        await self.s.flush()
+        return blob.id, False
+
+    async def evidence_payload(self, evidence_id: str) -> tuple[Record, bytes | None]:
+        f = await self.s.scalar(
+            select(EvidenceFile)
+            .join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
+            .where(EvidenceFile.id == _uuid(evidence_id), EvidenceFile.tenant_id == self.tenant.id,
+                   CpeEntry.user_id == self.user.id)
+        )
+        if f is None:
+            raise NotFound(evidence_id)
+        if f.blob_id is None:
+            return evidence_dict(f), None
+        payload = await self.s.scalar(select(EvidenceBlob.payload).where(EvidenceBlob.id == f.blob_id))
+        return evidence_dict(f), payload
+
+    # ---- summaries ----------------------------------------------------------
+    async def cycle_summary(self) -> list[Record]:
+        out = []
+        for rec, progress, roll in ws.cycle_summary(await self.list_cycles(), await self.list_cpe_entries(), self.today):
+            out.append({"cycle": rec, "progress": ws.progress_to_dict(progress), "rollover": float(roll)})
+        return out
+
+    async def fx_info(self) -> Record:
+        as_of = await self.s.scalar(select(func.max(FxRate.as_of)))
+        if as_of is None:
+            return fixtures.fx_rates()
+        rows = (await self.s.scalars(select(FxRate).where(FxRate.as_of == as_of))).all()
+        return {
+            "as_of": as_of.isoformat(),
+            "source": rows[0].source if rows else "",
+            "rates": {r.currency: str(r.per_eur.normalize()) for r in rows},
+        }
+
+    async def spend_summary(self, year: int | None) -> list[Record]:
+        fx = await self.fx_info()
+        return ws.spend_rows(await self.list_activities(), self.tenant.base_currency, fx["rates"], year)
+
+    async def export(self) -> Record:
+        return {
+            "profile": self.profile(),
+            "activities": await self.list_activities(),
+            "credentials": await self.list_credentials(),
+            "cycles": await self.list_cycles(),
+            "passed_exams": await self.passed_exams(),
+            "cpe_entries": await self.list_cpe_entries(),
+            "evidence": await self.list_evidence(),
+        }
+
+    async def wipe(self) -> None:
+        """Dev reset: remove everything this user owns (the tenant row stays)."""
+        for model in (EvidenceFile, CpeEntry, CpeCycle, PassedExam, Credential, LearningActivity):
+            await self.s.execute(delete(model).where(model.tenant_id == self.tenant.id))
+        await self.s.execute(delete(EvidenceBlob).where(EvidenceBlob.tenant_id == self.tenant.id))
+        await self.s.flush()

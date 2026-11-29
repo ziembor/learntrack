@@ -1,0 +1,23 @@
+learntrack-pro/
+├── app_ui/                  # Streamlit Web UI (Presentation Tier)
+│   ├── main.py              # Entrypoint, OIDC session guard & st.navigation
+│   ├── api_client.py        # Authenticated httpx wrapper with tenant headers (phase 2: data/api_repo.py)
+│   ├── data/                # Repository contract + mock (milestone 1) / API (phase 2) implementations
+│   ├── fixtures/            # Demo data for the clickable prototype
+│   └── pages/
+│       ├── 01_dashboard.py  # KPIs, upcoming expirations, budget & CPE burn-up
+│       ├── 02_roadmap.py    # Editable grid (st.data_editor) & Kanban planner
+│       ├── 03_credentials.py# Active certs, MS Learn sync & renewal timeline
+│       ├── 04_cpe_vault.py  # CPE calculator, rollover tracker & evidence upload
+│       └── 05_admin.py      # Tenant settings, FX rates, team matrix & RBAC
+├── backend/                 # FastAPI Service (Domain & Persistence Tier)
+│   ├── auth/                # OIDC JWKS verifier, RBAC scopes & RLS session hook
+│   ├── domain/              # CPE rules engine, cap validators & FX converter
+│   ├── models/              # SQLAlchemy 2.0 ORM models & Alembic migrations
+│   ├── routers/             # REST endpoints (/activities, /credentials, /cpe)
+│   └── workers/             # PostgreSQL queue consumers (FOR UPDATE SKIP LOCKED + LISTEN/NOTIFY):
+│                            #   MS Learn sync, PDF catalog parser, expiry alerts
+├── tests/                   # Pytest suite (cross-tenant RLS & CPE rule tests)
+└── docker-compose.yml       # Local stack: reverse-proxy, ui, api, worker, scheduler, migrator,
+                             #   pgbouncer, postgres (BYTEA evidence vault + job queue), backup
+                             # No Redis, Celery or MinIO/S3: PostgreSQL is the only store (NFR-1).

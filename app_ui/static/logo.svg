@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40" viewBox="0 0 200 40">
+  <rect x="2" y="4" width="32" height="32" rx="8" fill="#ff4b4b"/>
+  <path d="M18 12 L30 18 L18 24 L6 18 Z" fill="#fff"/>
+  <path d="M11 21 V27 C14 30 22 30 25 27 V21 L18 24.5 Z" fill="#fff" opacity="0.85"/>
+  <text x="44" y="27" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif"
+        font-size="21" font-weight="700" fill="#31333f">Learn<tspan fill="#ff4b4b">Track</tspan></text>
+</svg>

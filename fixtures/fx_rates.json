@@ -1,0 +1,5 @@
+{
+  "as_of": "2026-11-27",
+  "source": "Demo fixture (ECB-style: units per 1 EUR)",
+  "rates": {"EUR": "1", "PLN": "4.24", "USD": "1.06"}
+}

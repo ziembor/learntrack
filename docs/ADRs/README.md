@@ -1,0 +1,68 @@
+# Architectural Decision Register (ADR)
+
+This folder records every architectural and direction-setting decision for LearnTrack, together with the discussion that led to it.
+
+## How to use this register
+- One file per decision: `ADR_NN_Short_Title.md`. Numbers are never reused.
+- A decision is never edited away. To change direction, write a new ADR that **supersedes** the old one, and set the old one's status to `Superseded by ADR-NN`.
+- Every ADR has a **Discussion** section: the question raised, the options put on the table, who raised it, and what was chosen. Record it even when the answer seems obvious.
+- Status values: `Proposed` → `Accepted` → (`Deprecated` | `Superseded by ADR-NN`). Use `Open` for a question that has been raised but not decided.
+
+## Register
+
+| ID | Title | Status | Date | Area | Supersedes / changes |
+|---|---|---|---|---|---|
+| [ADR-01](ADR_01_Planning.md) | Milestone 1 plan: UX-first clickable learner prototype | Accepted | 2026-11-29 | Plan | baseline |
+| [ADR-02](ADR_02_Use_ADR_Register.md) | Keep an Architectural Decision Register | Accepted | 2026-11-29 | Process | — |
+| [ADR-03](ADR_03_UX_First_Delivery.md) | Deliver end-user experience before infrastructure | Accepted | 2026-11-29 | Direction | Re-orders req §3 (9 containers) |
+| [ADR-04](ADR_04_Personal_Learner_First.md) | First persona: personal single learner | Accepted | 2026-11-29 | Scope | Defers FR-1 corporate roles |
+| [ADR-05](ADR_05_Clickable_Mock_First.md) | Clickable Streamlit mock behind a repository interface | Accepted | 2026-11-29 | Architecture | Defers NFR-3/NFR-4 for M1 |
+| [ADR-06](ADR_06_PostgreSQL_Only_Queue_And_Blobs.md) | PostgreSQL-only queue and blob storage (no Celery, Redis, MinIO) | Accepted | 2026-11-29 | Architecture | Overrides `req/code_layout.txt` |
+| [ADR-07](ADR_07_Configurable_CPE_Rule_Profiles.md) | Configurable CPE rule profiles, ISC2 first | Accepted | 2026-11-29 | Domain | Refines FR-4 |
+| [ADR-08](ADR_08_Pure_Python_Domain_Layer.md) | CPE and FX logic as a pure-Python domain layer | Accepted | 2026-11-29 | Architecture | — |
+| [ADR-09](ADR_09_Priority_5_Parked.md) | Show priority 5 as "Parked", distinct from status `abandon` | Accepted | 2026-11-29 | UX | Relabels FR-2 "5-Abandon" |
+| [ADR-10](ADR_10_Board_Without_Drag_Drop.md) | Roadmap board without drag-and-drop in M1 | Accepted | 2026-11-29 | UX | — |
+| [ADR-11](ADR_11_Persona_Fixtures_And_Mock_Login.md) | Persona fixtures and a persona switcher instead of login | Accepted (path changed by ADR-15) | 2026-11-29 | Prototype | Changes ADR-01 fixture layout |
+| [ADR-12](ADR_12_Python_Tooling_And_Packaging.md) | Python ≥3.13 with uv and an installable package | Accepted (dependencies superseded by ADR-15) | 2026-11-29 | Tooling | Drops pydantic from M1 deps |
+| [ADR-13](ADR_13_Phase_Order_And_PG19_Verification.md) | Phase order after M1; verify PG19-specific claims first | Accepted | 2026-11-29 | Roadmap | — |
+| [ADR-14](ADR_14_Git_Read_Only_For_Assistant.md) | Git is read-only for the AI assistant | Accepted | 2026-11-29 | Process | — |
+| [ADR-15](ADR_15_Phase_2_FastAPI_And_PostgreSQL.md) | Start phase 2: FastAPI on PostgreSQL, alongside the mock | Accepted | 2026-11-29 | Architecture | Supersedes ADR-12 dependency list; changes ADR-11 fixture path |
+
+## Open questions (not yet decided)
+
+| Raised in | Question | Owner |
+|---|---|---|
+| ADR-01 | Are the dashboard KPIs the right ones? | Project owner, after reviewing the mock |
+| ADR-07 | Which certifying body comes after ISC2 (ISACA?) | Project owner |
+| ADR-07 | Confirm the ISC2 placeholder numbers (cycle totals, Group A minimum, book/article caps) against the current ISC2 CPE handbook | Project owner |
+
+## Template
+
+```markdown
+# ADR-NN: <Title>
+
+| Field | Value |
+|---|---|
+| Status | Proposed / Accepted / Superseded by ADR-NN |
+| Date | YYYY-MM-DD |
+| Deciders | <who decided> |
+| Related | ADR-xx, requirement ids (FR-n / NFR-n) |
+
+## Context
+What problem or tension prompted this decision.
+
+## Discussion
+- **Question raised:** …
+- **Options considered:** A (pros/cons), B (pros/cons), …
+- **Outcome:** who chose what, and why.
+
+## Decision
+The decision, stated in one or two sentences.
+
+## Consequences
+- Positive: …
+- Negative / trade-offs: …
+
+## Follow-ups
+- …
+```

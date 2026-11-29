@@ -1,0 +1,24 @@
+# Phase 2 local stack: PostgreSQL only. The API and UI run on the host with uv
+# (see README). The full 9-container topology from req/ arrives in phase 6.
+services:
+  postgres-db:
+    image: postgres:19.0-alpine
+    environment:
+      POSTGRES_DB: learntrack
+      POSTGRES_USER: learntrack
+      POSTGRES_PASSWORD: ${LEARNTRACK_DB_PASSWORD:-learntrack}   # local dev only
+      POSTGRES_INITDB_ARGS: "--data-checksums --auth-host=scram-sha-256"
+    command: ["postgres", "-c", "password_encryption=scram-sha-256", "-c", "summarize_wal=on"]
+    ports:
+      - "127.0.0.1:5432:5432"   # loopback only
+    volumes:
+      - pg_data:/var/lib/postgresql   # PG 18+ versioned layout
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U learntrack -d learntrack"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pg_data: {}
