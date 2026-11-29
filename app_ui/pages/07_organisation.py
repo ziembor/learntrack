@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from app_ui.components.widgets import badge, empty_state, money
+from app_ui.data.org_view import NONE, member_changes
 from app_ui.data.repository import get_repo
 from backend.domain.enums import Currency
 from backend.domain.team import ROLE_LABELS, ROLES
@@ -48,40 +49,27 @@ members_tab, cc_tab, signin_tab, ccy_tab, log_tab = st.tabs(
 # ---- members ---------------------------------------------------------------------------------------
 with members_tab:
     cc_codes = {c["id"]: c["code"] for c in cost_centers}
-    NONE = "—"
     frame = pd.DataFrame([{"id": m["id"], "Member": m["display_name"], "Email": m["email"],
                            "Role": ROLE_LABELS[m["role"]], "Cost center": m.get("cost_center") or NONE,
                            "CPE cycles": ", ".join(m["cycles"])} for m in members])
     edited = st.data_editor(
         frame, hide_index=True, width="stretch", key="org_members", disabled=["Member", "Email", "CPE cycles"],
-        column_order=["Member", "Email", "Role", "Cost center", "CPE cycles"],
+        column_order=["Member", *(["Email"] if any(m["email"] for m in members) else []), "Role", "Cost center",
+                      "CPE cycles"],
         column_config={
             "Role": st.column_config.SelectboxColumn("Role", options=[ROLE_LABELS[r] for r in ROLES], required=True),
             "Cost center": st.column_config.SelectboxColumn("Cost center", options=[NONE, *cc_codes.values()],
                                                             required=True),
         },
     )
-    by_label = {v: k for k, v in ROLE_LABELS.items()}
-    by_code = {v: k for k, v in cc_codes.items()}
-    changes = []
-    for before, after in zip(frame.to_dict("records"), edited.to_dict("records"), strict=True):
-        if before["Role"] != after["Role"] or before["Cost center"] != after["Cost center"]:
-            changes.append((after, before))
+    changes = member_changes(frame.to_dict("records"), edited.to_dict("records"),
+                             {v: k for k, v in ROLE_LABELS.items()}, {v: k for k, v in cc_codes.items()})
     c1, c2 = st.columns([1, 3], vertical_alignment="center")
     if c1.button(f"Save {len(changes)} change{'s' if len(changes) != 1 else ''}", type="primary",
                  disabled=not changes, icon=":material/save:"):
         def save() -> None:
-            # Promotions first, so handing over the Tenant Admin role in one save never trips the last-admin rule.
-            for after, before in sorted(changes, key=lambda c: by_label[c[0]["Role"]] != "tenant_admin"):
-                kw = {}
-                if before["Role"] != after["Role"]:
-                    kw["role"] = by_label[after["Role"]]
-                if before["Cost center"] != after["Cost center"]:
-                    if after["Cost center"] == NONE:
-                        kw["clear_cost_center"] = True
-                    else:
-                        kw["cost_center_id"] = by_code[after["Cost center"]]
-                repo.update_member(after["id"], **kw)
+            for member_id, kw in changes:
+                repo.update_member(member_id, **kw)
         attempt(save, "Members updated")
     c2.caption("Managers / Auditors see the team views; Tenant Admins also manage this page. "
                "Every change is recorded in the audit log.")
@@ -128,7 +116,7 @@ with signin_tab:
                    "the named sign-in provider, joins as a Learner. Others get a personal workspace.")
         for d in domains:
             c1, c2 = st.columns([5, 1], vertical_alignment="center")
-            c1.markdown(f"**@{d['domain']}**  \n:gray[{d['issuer']}]")
+            c1.markdown(f"**@{d['domain']}**  \n`{d['issuer']}`")
             if c2.button("", key=f"rm_dom_{d['id']}", icon=":material/delete:", help=f"Remove @{d['domain']}"):
                 attempt(lambda d=d: repo.delete_domain(d["id"]), f"@{d['domain']} removed")
         if not domains:
@@ -184,9 +172,15 @@ with log_tab:
             changed = [f"{k}: {before.get(k)} → {after.get(k)}" for k in after if before and before.get(k) != after.get(k)]
             return "; ".join(changed) if changed else json.dumps(after or before, default=str)[:120]
 
+        def about(e: dict) -> str:
+            state = e.get("after") or e.get("before") or {}
+            return (names.get(e["target_id"]) or state.get("email") or state.get("domain") or state.get("code")
+                    or e["target_id"] or "")
+
         st.dataframe(pd.DataFrame([{"When": e["at"][:19].replace("T", " "), "Who": e["actor"],
                                     "What": ACTIONS.get(e["action"], e["action"]),
-                                    "About": names.get(e["target_id"], e["target_id"] or ""),
+                                    "About": about(e),
                                     "Details": detail(e)} for e in events]),
                      hide_index=True, width="stretch")
-        st.caption("The log is append-only: the database refuses to change or delete entries. Times are UTC.")
+        st.caption("The log is append-only: in the API's database a trigger refuses to change or delete entries. "
+                   "Times are UTC.")

@@ -37,6 +37,7 @@ def upgrade() -> None:
             ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'learner'
                 CHECK (role IN ('learner', 'manager', 'tenant_admin')),
             ADD COLUMN is_platform_admin BOOLEAN NOT NULL DEFAULT false,
+            ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT false,
             ADD COLUMN cost_center_id UUID REFERENCES cost_centers(id) ON DELETE SET NULL
         """
     )
@@ -105,5 +106,6 @@ def downgrade() -> None:
     op.execute("DROP FUNCTION audit_events_append_only()")
     op.execute("DROP TABLE tenant_invites")
     op.execute("DROP TABLE tenant_domains")
-    op.execute("ALTER TABLE users DROP COLUMN cost_center_id, DROP COLUMN is_platform_admin, DROP COLUMN role")
+    op.execute("ALTER TABLE users DROP COLUMN cost_center_id, DROP COLUMN email_verified, DROP COLUMN is_platform_admin, "
+               "DROP COLUMN role")
     op.execute("DROP TABLE cost_centers")

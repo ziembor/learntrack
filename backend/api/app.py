@@ -39,6 +39,15 @@ from backend.settings import Settings, get_settings, today
 API = "/api/v1"
 
 
+def is_platform_admin(user: User, settings: Settings) -> bool:
+    """The operator's allow-list (ADR-18): a demo login, or an email the provider verified at the last sign-in.
+    An unverified email (or a preferred_username fallback) never grants it."""
+    allow = settings.platform_admin_set
+    if user.dev_login and user.dev_login.lower() in allow:
+        return True
+    return bool(user.email and user.email_verified and user.email.strip().lower() in allow)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     # Fail at start-up, not at the first sign-in, if OIDC is half configured (ADR-16).
@@ -101,9 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             raise HTTPException(401, "Not signed in.")
         tenant = await s.get(Tenant, user.tenant_id)
-        allow = settings.platform_admin_set
-        return WorkspaceStore(s, user, tenant, today(),
-                              platform_admin=bool(allow & {user.email or "", user.dev_login or ""} - {""}))
+        return WorkspaceStore(s, user, tenant, today(), platform_admin=is_platform_admin(user, settings))
 
     Store = Annotated[WorkspaceStore, Depends(current_store)]
     add_auth_routes(app, settings, session)

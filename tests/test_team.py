@@ -290,3 +290,89 @@ def test_first_sign_in_joins_by_invite_or_verified_domain(api_client):
         assert asyncio.run(join(f"d{tag}@elsewhere.example", invite_role="manager")) == ("kestrel", "manager")
     finally:
         asyncio.run(cleanup(tag))
+
+
+def test_members_grid_changes_put_promotions_first():
+    from app_ui.data.org_view import NONE, member_changes
+
+    roles = {"Learner": "learner", "Manager / Auditor": "manager", "Tenant Admin": "tenant_admin"}
+    before = [{"id": "m", "Role": "Tenant Admin", "Cost center": "SEC"},
+              {"id": "k", "Role": "Learner", "Cost center": "SEC"},
+              {"id": "l", "Role": "Learner", "Cost center": "CLOUD"}]
+    after = [{"id": "m", "Role": "Learner", "Cost center": "SEC"},
+             {"id": "k", "Role": "Tenant Admin", "Cost center": NONE},
+             {"id": "l", "Role": "Learner", "Cost center": "CLOUD"}]
+    assert member_changes(before, after, roles, {"SEC": "cc1", "CLOUD": "cc2"}) == [
+        ("k", {"role": "tenant_admin", "clear_cost_center": True}), ("m", {"role": "learner"})]
+
+
+@pytest.mark.parametrize(("page", "persona", "expect"), [
+    ("06_team.py", "riley", None), ("06_team.py", "kim", "Manager / Auditor role"),
+    ("06_team.py", "alex", "organisation workspaces"),
+    ("07_organisation.py", "morgan", None), ("07_organisation.py", "riley", "Tenant Admin role"),
+    ("08_platform.py", "alex", None), ("08_platform.py", "morgan", "Platform Admin role"),
+])
+def test_organisation_pages_render_per_role(monkeypatch, page, persona, expect):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("LEARNTRACK_DATA", "mock")
+    monkeypatch.setenv("LEARNTRACK_PLATFORM_ADMINS", "alex")
+    at = AppTest.from_file(f"../app_ui/pages/{page}", default_timeout=30)
+    at.session_state["persona_id"] = persona
+    at.run()
+    assert not at.exception, at.exception
+    shown = " ".join(str(x.value) for x in [*at.error, *at.info])
+    if expect:
+        assert expect in shown
+    else:
+        assert not at.error, shown
+
+
+def test_platform_admin_needs_a_verified_email():
+    from backend.api.app import is_platform_admin
+    from backend.models import User
+    from backend.settings import Settings
+
+    s = Settings(_env_file=None, platform_admins="boss@corp.example, alex")
+    assert is_platform_admin(User(dev_login="alex"), s)
+    assert is_platform_admin(User(email="Boss@corp.example", email_verified=True), s)
+    assert not is_platform_admin(User(email="boss@corp.example", email_verified=False), s)
+    assert not is_platform_admin(User(email="someone@corp.example", email_verified=True), s)
+
+
+def test_colleagues_cannot_reach_each_others_rows_by_id(api_client):
+    """Same organisation, different people: every by-id route answers 404 (or changes nothing)."""
+    morgan, kim, riley = H["morgan"], H["kim"], H["riley"]
+    entry = api_client.get("/api/v1/cpe/entries", headers=morgan).json()[0]
+    payload = f"morgan-only {uuid.uuid4()}".encode()
+    ev = api_client.post(f"/api/v1/cpe/entries/{entry['id']}/evidence", headers=morgan,
+                         files={"file": ("cert.pdf", payload, "application/pdf")}).json()
+    cred = api_client.get("/api/v1/credentials", headers=morgan).json()[0]
+    body = {k: entry[k] for k in ("credential", "title", "category", "group", "credits", "activity_date")}
+    attempts = [
+        ("GET", f"/api/v1/evidence/{ev['id']}/content", None),
+        ("DELETE", f"/api/v1/evidence/{ev['id']}", None),
+        ("PUT", f"/api/v1/cpe/entries/{entry['id']}", body),
+        ("POST", f"/api/v1/cpe/entries/{entry['id']}/validate", body),
+        ("DELETE", f"/api/v1/cpe/entries/{entry['id']}", None),
+        ("PATCH", f"/api/v1/credentials/{cred['id']}", {"credential_number": "x"}),
+        ("DELETE", f"/api/v1/credentials/{cred['id']}", None),
+        ("PATCH", "/api/v1/cycles/CISSP", {"amf_paid": True}),
+    ]
+    for method, path, js in attempts:
+        r = api_client.request(method, path, json=js, headers=kim)
+        assert r.status_code == 404, (method, path, r.status_code)
+    r = api_client.post(f"/api/v1/cpe/entries/{entry['id']}/evidence", headers=kim,
+                        files={"file": ("x.pdf", b"x", "application/pdf")})
+    assert r.status_code == 404
+    # Morgan's rows are untouched, and Kim's export holds none of them.
+    assert api_client.get(f"/api/v1/evidence/{ev['id']}/content", headers=morgan).content == payload
+    export = api_client.get("/api/v1/export", headers=kim).text
+    assert entry["id"] not in export and cred["id"] not in export and ev["id"] not in export
+    # Riley uploading the same bytes is not told that someone else already has them.
+    r_entry = api_client.get("/api/v1/cpe/entries", headers=riley).json()[0]
+    dup = api_client.post(f"/api/v1/cpe/entries/{r_entry['id']}/evidence", headers=riley,
+                          files={"file": ("same.pdf", payload, "application/pdf")}).json()
+    assert dup["deduplicated"] is False
+    for who, eid in ((morgan, ev["id"]), (riley, dup["id"])):
+        api_client.delete(f"/api/v1/evidence/{eid}", headers=who)
