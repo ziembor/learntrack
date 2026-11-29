@@ -7,7 +7,14 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from app_ui.components.widgets import badge, empty_state, money, priority_badge, status_badge
-from app_ui.data.grid import LABEL_TO_PRIORITY, activities_to_frame, frame_to_records
+from app_ui.data.grid import (
+    LABEL_TO_PRIORITY,
+    GridChanges,
+    activities_to_frame,
+    describe_change,
+    grid_changes,
+    grid_fingerprint,
+)
 from app_ui.data.repository import get_repo
 from app_ui.data.roadmap_view import board_key, effort_text, timeline_bars, when_label
 from backend.domain.enums import (
@@ -167,13 +174,18 @@ m4.metric("Still to pay", money(to_pay, base), border=True,
           help=f"Cost of open items not paid yet, converted to {base}.")
 
 # ---- filters ---------------------------------------------------------------
+# The grid keeps pending edits by row position, so the rows under it must not change until they are saved.
+_last_grid = st.session_state.get("roadmap_grid_key")
+_grid_state = st.session_state.get(_last_grid, {}) if _last_grid else {}
+grid_dirty = bool(_grid_state.get("edited_rows") or _grid_state.get("added_rows") or _grid_state.get("deleted_rows"))
+lock_help = "Save or discard your grid changes first." if grid_dirty else None
 top = st.columns([3, 2, 2, 1.3], vertical_alignment="bottom")
 query = top[0].text_input("Search", placeholder="Search title, code, pathway or comment", label_visibility="collapsed",
-                          icon=":material/search:")
+                          icon=":material/search:", key="rm_query", disabled=grid_dirty, help=lock_help)
 areas = top[1].multiselect("Knowledge area", [k.value for k in KnowledgeArea], placeholder="All areas",
-                           label_visibility="collapsed")
+                           label_visibility="collapsed", key="rm_areas", disabled=grid_dirty, help=lock_help)
 types = top[2].multiselect("Type", [t.value for t in ActivityType], placeholder="All types",
-                           label_visibility="collapsed")
+                           label_visibility="collapsed", key="rm_types", disabled=grid_dirty, help=lock_help)
 if top[3].button("New activity", icon=":material/add:", type="primary", width="stretch"):
     new_activity_dialog()
 
@@ -300,8 +312,10 @@ with timeline_tab:
 # ---- grid ------------------------------------------------------------------
 with grid_tab:
     df = activities_to_frame(shown)
-    # A new editor key after save/discard is the reliable way to clear the editor's pending edits.
-    grid_key = f"roadmap_grid_{st.session_state.setdefault('roadmap_grid_gen', 0)}"
+    # A new key clears the editor: after save/discard (gen) and whenever the rows behind it change (fingerprint).
+    gen = st.session_state.setdefault("roadmap_grid_gen", 0)
+    grid_key = f"roadmap_grid_{gen}_{grid_fingerprint(shown)}"
+    st.session_state["roadmap_grid_key"] = grid_key
 
     edited = st.data_editor(
         df,
@@ -314,9 +328,12 @@ with grid_tab:
         column_config={
             "code": st.column_config.TextColumn("Code", width="small", pinned=True),
             "title": st.column_config.TextColumn("Title", required=True, width="large", pinned=True),
-            "activity_type": st.column_config.SelectboxColumn("Type", options=[t.value for t in ActivityType], required=True),
-            "status": st.column_config.SelectboxColumn("Status", options=STATUS_OPTIONS, required=True, default="planned"),
-            "priority": st.column_config.SelectboxColumn("Priority", options=list(PRIORITY_LABELS.values()), default=PRIORITY_LABELS[2]),
+            "activity_type": st.column_config.SelectboxColumn("Type", options=[t.value for t in ActivityType],
+                                                              required=True, default="course"),
+            "status": st.column_config.SelectboxColumn("Status", options=STATUS_OPTIONS, required=True,
+                                                       default="planned"),
+            "priority": st.column_config.SelectboxColumn("Priority", options=list(PRIORITY_LABELS.values()),
+                                                         required=True, default=PRIORITY_LABELS[2]),
             "delivery_method": st.column_config.SelectboxColumn("Delivery", options=[d.value for d in DeliveryMethod]),
             "level": st.column_config.SelectboxColumn("Level", options=[lv.value for lv in Level]),
             "knowledge_area": st.column_config.SelectboxColumn("Area", options=[k.value for k in KnowledgeArea]),
@@ -328,7 +345,8 @@ with grid_tab:
             "real_hours": st.column_config.NumberColumn("Real h", min_value=0, step=0.25,
                                                         help="Real effort in hours; leave empty until logged"),
             "cost_amount": st.column_config.NumberColumn("Cost", min_value=0, step=1, format="%.2f"),
-            "cost_currency": st.column_config.SelectboxColumn("Ccy", options=[c.value for c in Currency]),
+            "cost_currency": st.column_config.SelectboxColumn("Ccy", options=[c.value for c in Currency],
+                                                              default=base),
             "funding_source": st.column_config.SelectboxColumn("Funded by", options=[f.value for f in FundingSource]),
             "pathway": st.column_config.TextColumn("Pathway"),
             "comment": st.column_config.TextColumn("Comment", width="large", max_chars=4000),
@@ -336,21 +354,54 @@ with grid_tab:
     )
 
     state = st.session_state.get(grid_key, {})
-    dirty = bool(state.get("edited_rows") or state.get("added_rows") or state.get("deleted_rows"))
-    c1, c2, c3 = st.columns([1, 1, 4], vertical_alignment="center")
-    if c1.button("Save changes", type="primary", disabled=not dirty, width="stretch"):
-        kept_ids = set()
-        for rec in frame_to_records(edited):
-            kept_ids.add(repo.upsert_activity(rec)["id"])
-        for a in shown:
-            if a["id"] not in kept_ids:
-                repo.delete_activity(a["id"])
-        st.session_state["roadmap_grid_gen"] += 1
-        st.toast("Roadmap saved", icon="💾")
-        st.rerun()
-    if c2.button("Discard", disabled=not dirty, width="stretch"):
-        st.session_state["roadmap_grid_gen"] += 1
-        st.rerun()
-    c3.caption(":orange[Unsaved changes]" if dirty else
-               "Edit cells, add rows at the bottom, or select rows and press Delete. Changes apply when you save. "
-               "Search and filters above also apply here.")
+    touched = bool(state.get("edited_rows") or state.get("added_rows") or state.get("deleted_rows"))
+    changes = grid_changes(shown, edited) if touched else GridChanges()
+    has_work = bool(changes.added or changes.changed or changes.deleted)
+
+    if not changes.dirty:
+        st.caption("Edit cells, add rows at the bottom, or select rows and press Delete. Nothing is saved until you "
+                   "press Save. Search and filters above also apply here.")
+        if touched:
+            st.caption(":gray[Your edits put the values back as they were: nothing to save.]")
+    else:
+        with st.container(border=True):
+            st.markdown(f"**Unsaved changes** · {changes.summary()}")
+            lines = [f":blue[:material/edit:] **{o['title']}**: {describe_change(o, f)}" for o, f in changes.changed]
+            lines += [f":green[:material/add_circle:] New: **{r['title']}**" for r in changes.added]
+            lines += [f":red[:material/delete:] Delete: **{d['title']}**" for d in changes.deleted]
+            if lines:
+                st.markdown("  \n".join(lines[:12]))
+                if len(lines) > 12:
+                    with st.expander(f"{len(lines) - 12} more"):
+                        st.markdown("  \n".join(lines[12:]))
+            for err in changes.errors:
+                st.error(err, icon=":material/error:")
+            confirmed = True
+            if changes.deleted:
+                n = len(changes.deleted)
+                confirmed = st.checkbox(f"Yes, delete {n} item{'s' if n != 1 else ''} for good",
+                                        key=f"grid_del_ok_{gen}")
+            c1, c2, c3 = st.columns([1.2, 1, 3.8], vertical_alignment="center")
+            can_save = has_work and not changes.errors and confirmed
+            if c1.button("Save changes", type="primary", icon=":material/save:", disabled=not can_save,
+                         width="stretch"):
+                for orig, fields in changes.changed:
+                    repo.upsert_activity({"id": orig["id"], **fields})
+                for rec in changes.added:
+                    rec.pop("id", None)
+                    rec["cost_currency"] = rec.get("cost_currency") or base
+                    repo.upsert_activity(rec)
+                for d in changes.deleted:
+                    repo.delete_activity(d["id"])
+                st.session_state["roadmap_grid_gen"] += 1
+                st.session_state.pop("roadmap_grid_key", None)  # unlock the filters on this rerun
+                st.toast(f"Roadmap saved: {changes.summary()}", icon="💾")
+                st.rerun()
+            if c2.button("Discard", icon=":material/undo:", width="stretch"):
+                st.session_state["roadmap_grid_gen"] += 1
+                st.session_state.pop("roadmap_grid_key", None)  # unlock the filters on this rerun
+                st.rerun()
+            hint = ("Fix the problems above to save." if changes.errors else
+                    "Tick the box to confirm the deletion." if not confirmed else
+                    "Search and filters are locked until you save or discard.")
+            c3.caption(hint)
