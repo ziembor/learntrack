@@ -1,0 +1,169 @@
+"""The same behaviour checks run against the mock repository and the real API + PostgreSQL.
+
+If both pass, the UI behaves the same in LEARNTRACK_DATA=mock and LEARNTRACK_DATA=api.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from app_ui.data.mock_repo import MockRepository
+from tests.conftest import TODAY
+
+
+@pytest.fixture(params=["mock", "api"])
+def repo_factory(request):
+    if request.param == "mock":
+        store: dict = {}
+        return lambda persona="alex": MockRepository(store, persona, TODAY)
+    from app_ui.data.api_repo import ApiRepository
+
+    client = request.getfixturevalue("api_client")
+
+    def make(persona="alex"):
+        r = ApiRepository(client, persona, TODAY)
+        r.reset()
+        return ApiRepository(client, persona, TODAY)
+
+    return make
+
+
+@pytest.fixture
+def repo(repo_factory):
+    return repo_factory("alex")
+
+
+def by_title(rows, title):
+    return next(r for r in rows if r["title"] == title)
+
+
+def test_profile_and_personas(repo):
+    assert repo.get_profile()["display_name"] == "Alex Nowak"
+    assert {p["id"] for p in repo.list_personas()} >= {"alex", "sam"}
+    repo.update_profile(base_currency="EUR")
+    assert repo.get_profile()["base_currency"] == "EUR"
+
+
+def test_activity_crud(repo):
+    assert len(repo.list_activities()) == 25
+    created = repo.upsert_activity({"code": "SC-200", "title": "SC-200 exam", "activity_type": "exam",
+                                    "status": "planned", "priority": 1, "cost_amount": 165, "cost_currency": "USD",
+                                    "start_date": "2027-01-10"})
+    assert created["id"]
+    assert created.get("actual_minutes") is None
+    repo.upsert_activity({"id": created["id"], "status": "paid", "actual_minutes": 450,
+                           "comment": "Booked via employer voucher"})
+    again = by_title(repo.list_activities(), "SC-200 exam")
+    assert again["status"] == "paid" and again["start_date"] == "2027-01-10" and again["priority"] == 1
+    assert again["actual_minutes"] == 450 and again["comment"] == "Booked via employer voucher"
+    repo.delete_activity(created["id"])
+    assert all(a["title"] != "SC-200 exam" for a in repo.list_activities())
+
+
+def test_unknown_activity_update_fails(repo):
+    with pytest.raises(KeyError):
+        repo.upsert_activity({"id": "00000000-0000-7000-8000-000000000000", "status": "done"})
+
+
+def test_credential_edit_and_delete(repo):
+    cissp = next(c for c in repo.list_credentials() if c["cert_id"] == "CISSP")
+    updated = repo.update_credential(cissp["id"], credential_number="NEW-42", badge_url="https://example.org/b")
+    assert updated["credential_number"] == "NEW-42" and updated["expires"] == "2028-03-31"
+    assert next(c for c in repo.list_credentials() if c["cert_id"] == "CISSP")["badge_url"] == "https://example.org/b"
+    extra = repo.add_credential({"cert_id": "TMP", "name": "Temp", "issuer": "Other", "kind": "certification",
+                                 "credential_number": "", "earned": "2026-01-01", "expires": None,
+                                 "source": "manual", "badge_url": ""})
+    repo.delete_credential(extra["id"])
+    assert all(c["cert_id"] != "TMP" for c in repo.list_credentials())
+    with pytest.raises(KeyError):
+        repo.update_credential("00000000-0000-7000-8000-000000000000", name="x")
+
+
+def test_transcript_import(repo):
+    preview = repo.preview_transcript_import()
+    assert {c["cert_id"] for c in preview["new_credentials"]} == {"SC-200", "AS-SENTINEL"}
+    assert [c["cert_id"] for c in preview["updated_credentials"]] == ["AZ-500"]
+    assert repo.apply_import(preview) == {"added": 2, "updated": 1, "activities": 4}
+    creds = {c["cert_id"]: c for c in repo.list_credentials()}
+    assert creds["AZ-500"]["expires"] == "2027-12-20"
+    after = repo.preview_transcript_import()
+    assert after["new_credentials"] == [] and after["updated_credentials"] == [] and after["new_activities"] == []
+    # SC-200 now counts as passed: claiming it again is blocked
+    bad = repo.validate_cpe({"title": "SC-200", "category": "exam", "group": "A", "credits": 5,
+                             "activity_date": "2026-11-01", "credential": "CISSP", "exam_code": "SC-200"})
+    assert any("already passed" in e for e in bad.errors)
+
+
+def test_cpe_validation_and_claim(repo):
+    bad = repo.validate_cpe({"title": "Big project", "category": "work-project", "group": "A", "credits": 12.3,
+                             "activity_date": "2026-11-01", "credential": "CISSP", "summary": ""})
+    assert not bad.ok and bad.credits == Decimal("12.25")
+    assert any("capped at 10" in e for e in bad.errors)
+    with pytest.raises(ValueError):
+        repo.add_cpe_entry({"title": "Big project", "category": "work-project", "group": "A", "credits": 12,
+                            "activity_date": "2026-11-01", "credential": "CISSP"})
+    before = repo.cycle_summary()[0][1].group_a
+    saved = repo.add_cpe_entry({"title": "OWASP talk", "category": "conference", "group": "A", "credits": 1.6,
+                                "activity_date": "2026-11-01", "credential": "CISSP"})
+    assert saved["credits"] == 1.5
+    rec, progress, rollover = repo.cycle_summary()[0]
+    assert rec["credential"] == "CISSP" and progress.group_a == before + Decimal("1.5")
+    assert progress.required_total == 120 and progress.state in {"on-track", "behind"}
+    with pytest.raises(ValueError):  # duplicate
+        repo.add_cpe_entry({"title": "owasp  talk", "category": "conference", "group": "A", "credits": 1,
+                            "activity_date": "2026-11-01", "credential": "CISSP"})
+
+
+def test_evidence_vault(repo):
+    entries = repo.list_cpe_entries()
+    project = by_title(entries, "Zero-trust network segmentation rollout")
+    volunteering = by_title(entries, "Local ISC2 chapter: organised student mentoring")
+    assert repo.list_evidence(project["id"]) == []
+    first = repo.attach_evidence(project["id"], "design.pdf", "application/pdf", b"%PDF-1.4 design")
+    assert first["has_payload"] and not first["deduplicated"]
+    same = repo.attach_evidence(project["id"], "design-copy.pdf", "application/pdf", b"%PDF-1.4 design")
+    assert same["deduplicated"] and same["id"] == first["id"]
+    other = repo.attach_evidence(volunteering["id"], "design.pdf", "application/pdf", b"%PDF-1.4 design")
+    assert other["deduplicated"] and other["id"] != first["id"]  # new file row, shared blob
+    assert repo.get_evidence_payload(other["id"]) == b"%PDF-1.4 design"
+    demo = repo.list_evidence(by_title(entries, "CONFidence 2025, Kraków")["id"])
+    assert len(demo) == 2 and repo.get_evidence_payload(demo[0]["id"]) is None
+
+
+def test_spend_and_fx(repo):
+    rows = {r["activity_id"]: r for r in repo.spend_summary()}
+    conf = next(r for r in rows.values() if r["title"] == "CONFidence 2025, Kraków")
+    assert conf["amount_base"] == 900.0 and conf["committed"]
+    repo.update_profile(base_currency="EUR")
+    conf_eur = next(r for r in repo.spend_summary() if r["title"] == "CONFidence 2025, Kraków")
+    assert conf_eur["amount_base"] == round(900 / 4.24, 2)
+    assert all(r["year"] == 2026 for r in repo.spend_summary(year=2026))
+    assert repo.fx_info()["rates"]["PLN"] in ("4.24", 4.24)
+
+
+def test_onboarding_flow_and_reset(repo_factory):
+    sam = repo_factory("sam")
+    assert sam.get_profile()["onboarded"] is False
+    sam.update_profile(display_name="Sam K", onboarded=True, bodies=["ISC2"])
+    sam.add_cycle({"credential": "CC", "body": "ISC2", "membership": "associate", "start": "2026-01-01",
+                   "end": "2026-12-31", "amf_amount": 50, "amf_currency": "USD", "amf_due": "2027-01-01",
+                   "amf_paid": False})
+    sam.add_credential({"cert_id": "CC", "name": "CC", "issuer": "ISC2", "kind": "certification",
+                        "credential_number": "", "earned": "2026-01-01", "expires": "2026-12-31", "source": "manual",
+                        "badge_url": ""})
+    assert sam.update_cycle("CC", amf_paid=True)["amf_paid"] is True
+    [(_, progress, _)] = sam.cycle_summary()
+    assert progress.required_total == 15
+    with pytest.raises(KeyError):
+        sam.update_cycle("NOPE", amf_paid=True)
+    sam.reset()
+    assert repo_factory("sam").get_profile()["onboarded"] is False
+
+
+def test_export(repo):
+    import json
+
+    data = json.loads(repo.export_json())
+    assert {"profile", "activities", "credentials", "cycles", "cpe_entries", "evidence"} <= set(data)

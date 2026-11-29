@@ -1,0 +1,23 @@
+{
+  "source": "Microsoft Learn public transcript (demo sample)",
+  "transcript_url": "https://learn.microsoft.com/users/demo/transcript/demo-share-id",
+  "fetched_at": "2026-11-29",
+  "certifications": [
+    {"cert_id": "AZ-500", "name": "Microsoft Certified: Azure Security Engineer Associate", "credential_number": "DEMO-MS-500", "earned": "2025-06-12", "expires": "2027-12-20"},
+    {"cert_id": "AZ-104", "name": "Microsoft Certified: Azure Administrator Associate", "credential_number": "DEMO-MS-104", "earned": "2024-02-10", "expires": "2027-02-10"},
+    {"cert_id": "SC-900", "name": "Microsoft Certified: Security, Compliance, and Identity Fundamentals", "credential_number": "DEMO-MS-900", "earned": "2023-11-03", "expires": null},
+    {"cert_id": "SC-200", "name": "Microsoft Certified: Security Operations Analyst Associate", "credential_number": "DEMO-MS-200", "earned": "2026-10-30", "expires": "2027-10-30"}
+  ],
+  "applied_skills": [
+    {"cert_id": "AS-DEFENDER", "name": "Applied Skill: Secure Azure services with Microsoft Defender for Cloud", "credential_number": "DEMO-AS-01", "earned": "2025-09-22"},
+    {"cert_id": "AS-SENTINEL", "name": "Applied Skill: Configure SIEM security operations using Microsoft Sentinel", "credential_number": "DEMO-AS-02", "earned": "2026-08-14"}
+  ],
+  "learning_paths": [
+    {"code": "LP-SC200-1", "title": "SC-200: Mitigate threats using Microsoft Defender XDR", "completed": "2026-09-30", "duration_minutes": 395}
+  ],
+  "modules": [
+    {"code": "MOD-KQL-1", "title": "Write your first query with Kusto Query Language", "completed": "2026-09-02", "duration_minutes": 38, "assessment_passed": "2026-09-02"},
+    {"code": "MOD-SENT-ANL", "title": "Threat detection with Microsoft Sentinel analytics", "completed": "2026-09-11", "duration_minutes": 52, "assessment_passed": "2026-09-11"},
+    {"code": "MOD-DXDR-IR", "title": "Investigate incidents in Microsoft Defender XDR", "completed": "2026-09-25", "duration_minutes": 47, "assessment_passed": "2026-09-26"}
+  ]
+}

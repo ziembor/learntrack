@@ -1,0 +1,114 @@
+"""Load demo personas and FX rates into the database.
+
+    uv run python -m backend.seed            # create missing demo users
+    uv run python -m backend.seed --reset    # wipe and re-create them
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend import fixtures
+from backend.db import make_engine, make_sessionmaker
+from backend.domain import workspace as ws
+from backend.models import CpeEntry, EvidenceFile, FxRate, PassedExam, Tenant, User
+from backend.services.store import WorkspaceStore
+from backend.settings import get_settings, today
+
+
+async def seed_fx(session: AsyncSession) -> None:
+    fx = fixtures.fx_rates()
+    as_of = ws.to_date(fx["as_of"])
+    for ccy, rate in fx["rates"].items():
+        stmt = insert(FxRate).values(as_of=as_of, currency=ccy, per_eur=Decimal(rate), source=fx["source"])
+        await session.execute(stmt.on_conflict_do_update(
+            index_elements=[FxRate.as_of, FxRate.currency], set_={"per_eur": stmt.excluded.per_eur}
+        ))
+
+
+async def get_or_create_user(session: AsyncSession, persona_id: str) -> tuple[User, Tenant, bool]:
+    user = await session.scalar(select(User).where(User.dev_login == persona_id))
+    if user is not None:
+        tenant = await session.get(Tenant, user.tenant_id)
+        return user, tenant, False
+    profile = fixtures.persona(persona_id)["profile"]
+    tenant = Tenant(slug=f"personal-{persona_id}", name=f"{persona_id.title()}'s workspace", kind="personal",
+                    base_currency=profile["base_currency"])
+    session.add(tenant)
+    await session.flush()
+    user = User(tenant_id=tenant.id, dev_login=persona_id)
+    session.add(user)
+    await session.flush()
+    return user, tenant, True
+
+
+async def load_persona(session: AsyncSession, user: User, tenant: Tenant) -> None:
+    """(Re)fill a demo user's workspace from its fixture file."""
+    data = fixtures.persona(user.dev_login)
+    store = WorkspaceStore(session, user, tenant, today())
+    await store.wipe()
+    p = data["profile"]
+    user.display_name, user.headline = p["display_name"], p["headline"]
+    user.bodies, user.onboarded = list(p["bodies"]), p["onboarded"]
+    tenant.base_currency = p["base_currency"]
+
+    activity_ids = {}
+    for a in data["activities"]:
+        saved = await store.upsert_activity({k: v for k, v in a.items() if k != "id"})
+        activity_ids[a["id"]] = saved["id"]
+    for c in data["credentials"]:
+        await store.add_credential({k: v for k, v in c.items() if k != "id"})
+    for code in data["passed_exams"]:
+        session.add(PassedExam(tenant_id=tenant.id, user_id=user.id, exam_code=code))
+    for cyc in data["cycles"]:
+        await store.add_cycle(cyc)
+    entry_ids = {}
+    for e in data["cpe_entries"]:
+        # Seeded history is inserted as-is (not re-validated) so fixtures can hold any past state.
+        row = CpeEntry(
+            tenant_id=tenant.id, user_id=user.id, credential=e["credential"], title=e["title"],
+            category=e["category"], cpe_group=e["group"], credits=Decimal(str(e["credits"])),
+            activity_date=ws.to_date(e["activity_date"]), exam_code=e.get("exam_code"),
+            summary=e.get("summary") or "", activity_id=activity_ids.get(e.get("activity_id")),
+        )
+        session.add(row)
+        await session.flush()
+        entry_ids[e["id"]] = row.id
+    for f in data["evidence"]:
+        # Demo files have metadata only (no bytes), like a vault entry whose payload was not migrated.
+        session.add(EvidenceFile(
+            tenant_id=tenant.id, entry_id=entry_ids[f["entry_id"]], blob_id=None, filename=f["filename"],
+            mime=f["mime"], size_bytes=f["size"], sha256_hash=f["sha256"], uploaded_at=ws.to_date(f["uploaded_at"]),
+        ))
+    await session.flush()
+
+
+async def seed(session: AsyncSession, reset: bool = False) -> list[str]:
+    await seed_fx(session)
+    created = []
+    for pid in fixtures.persona_ids():
+        user, tenant, is_new = await get_or_create_user(session, pid)
+        if is_new or reset:
+            await load_persona(session, user, tenant)
+            created.append(pid)
+    return created
+
+
+async def main(reset: bool) -> None:
+    engine = make_engine(get_settings().database_url)
+    async with make_sessionmaker(engine)() as session, session.begin():
+        created = await seed(session, reset)
+    await engine.dispose()
+    print(f"Seeded: {', '.join(created) or 'nothing new (use --reset to reload)'}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--reset", action="store_true", help="wipe and reload the demo users")
+    asyncio.run(main(parser.parse_args().reset))

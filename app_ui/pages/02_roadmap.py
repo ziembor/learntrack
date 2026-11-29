@@ -1,0 +1,356 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from app_ui.components.widgets import badge, empty_state, money, priority_badge, status_badge
+from app_ui.data.grid import LABEL_TO_PRIORITY, activities_to_frame, frame_to_records
+from app_ui.data.repository import get_repo
+from app_ui.data.roadmap_view import board_key, effort_text, timeline_bars, when_label
+from backend.domain.enums import (
+    OPEN_STATUSES,
+    PRIORITY_LABELS,
+    STATUS_GROUPS,
+    ActivityType,
+    Currency,
+    DeliveryMethod,
+    FundingSource,
+    KnowledgeArea,
+    Level,
+    Status,
+    status_group,
+)
+
+repo = get_repo()
+profile = repo.get_profile()
+today = repo.today
+base = profile["base_currency"]
+activities = repo.list_activities()
+
+STATUS_OPTIONS = [s.value for s in Status]
+TONE = {"late": "orange", "soon": "blue", "muted": "gray", "normal": "gray"}
+# Timeline colours: reference categorical palette in fixed order; finished work recedes to gray.
+GROUP_FILL = {"Planned": "#2a78d6", "Booked": "#eb6834", "In progress": "#1baf7a", "On hold": "#eda100",
+              "Done": "#c3c2b7"}
+DONE_PREVIEW = 5
+
+
+def _d(v: str | None) -> date | None:
+    return date.fromisoformat(v[:10]) if v else None
+
+
+def _activity_form(existing: dict | None) -> None:
+    a = existing or {}
+    enum_vals = lambda e: [x.value for x in e]  # noqa: E731
+
+    def idx(options: list[str], value: str | None, default: int = 0) -> int:
+        return options.index(value) if value in options else default
+
+    with st.form(f"activity_{a.get('id', 'new')}", border=False):
+        title = st.text_input("Title *", value=a.get("title", ""),
+                              placeholder="e.g. SC-200 Security Operations Analyst exam")
+        c1, c2, c3 = st.columns(3)
+        types = enum_vals(ActivityType)
+        a_type = c1.selectbox("Type", types, index=idx(types, a.get("activity_type")))
+        code = c2.text_input("Code", value=a.get("code", ""), placeholder="SC-200")
+        prios = list(PRIORITY_LABELS.values())
+        priority = c3.selectbox("Priority", prios, index=a.get("priority", 2) if a.get("priority") is not None else 2,
+                                help="5 – Parked keeps an item open but out of “Up next”.")
+        if existing:
+            c1, c2 = st.columns([1, 2])
+            status = c1.selectbox("Status", STATUS_OPTIONS, index=idx(STATUS_OPTIONS, a.get("status")))
+            pathway = c2.text_input("Certificate pathway / badge", value=a.get("pathway") or "")
+        else:
+            status, pathway = "planned", None
+        c1, c2, c3 = st.columns(3)
+        deliveries, levels, areas_ = enum_vals(DeliveryMethod), enum_vals(Level), enum_vals(KnowledgeArea)
+        delivery = c1.selectbox("Delivery", deliveries, index=idx(deliveries, a.get("delivery_method")))
+        level = c2.selectbox("Level", levels, index=idx(levels, a.get("level"), 1))
+        area = c3.selectbox("Knowledge area", areas_, index=idx(areas_, a.get("knowledge_area"), 4))
+        c1, c2, c3 = st.columns(3)
+        start = c1.date_input("Start", value=_d(a.get("start_date")), format="YYYY-MM-DD")
+        end = c2.date_input("End / due", value=_d(a.get("end_date")), format="YYYY-MM-DD")
+        exam = c3.date_input("Exam date", value=_d(a.get("exam_date")), format="YYYY-MM-DD")
+        c1, c2, c3 = st.columns(3)
+        cost = c1.number_input("Cost", min_value=0.0, step=10.0, value=float(a.get("cost_amount") or 0))
+        ccys, funds = enum_vals(Currency), enum_vals(FundingSource)
+        ccy = c2.selectbox("Currency", ccys, index=idx(ccys, a.get("cost_currency") or base))
+        funding = c3.selectbox("Funded by", funds, index=idx(funds, a.get("funding_source")))
+        c1, c2 = st.columns(2)
+        hours = c1.number_input("Expected effort (hours)", min_value=0.0, step=0.5,
+                                value=round((a.get("duration_minutes") or 0) / 60, 2),
+                                help="Your estimate when planning.")
+        real = c2.number_input("Real effort (hours)", min_value=0.0, step=0.25, value=(
+                               None if a.get("actual_minutes") is None else round(a["actual_minutes"] / 60, 2)),
+                               placeholder="Not logged yet",
+                               help="Time you really spent. Used to suggest CPE credits (1 hour ≈ 1 CPE). "
+                                    "Leave empty until you know it.")
+        if not existing:
+            pathway = st.text_input("Certificate pathway / badge (optional)")
+        comment = st.text_area("Comment", value=a.get("comment") or "", height=90, max_chars=4000,
+                               placeholder="Notes, links, what went well, what to revisit…")
+        saved = st.form_submit_button("Save changes" if existing else "Add to roadmap", type="primary")
+
+    if saved:
+        if not title.strip():
+            st.error("A title is required.")
+            return
+        if start and end and end < start:
+            st.error("End date is before the start date.")
+            return
+        rec = {
+            "code": code.strip() or title.strip()[:16].upper(), "title": title.strip(), "activity_type": a_type,
+            "delivery_method": delivery, "level": level, "knowledge_area": area, "status": status,
+            "priority": LABEL_TO_PRIORITY[priority],
+            "start_date": start.isoformat() if start else None, "end_date": end.isoformat() if end else None,
+            "exam_date": exam.isoformat() if exam else None, "duration_minutes": int(round(hours * 60)),
+            "actual_minutes": None if real is None else int(round(real * 60)),
+            "cost_amount": cost, "cost_currency": ccy, "funding_source": funding, "pathway": pathway or "",
+            "comment": comment.strip() or None,
+        }
+        if existing:
+            rec["id"] = existing["id"]
+        repo.upsert_activity(rec)
+        st.toast(f"{'Saved' if existing else 'Added'} “{title.strip()}”", icon="✅")
+        st.rerun()
+
+    if existing:
+        with st.expander("Delete this activity"):
+            st.caption("This removes it from your roadmap. CPE claims you already logged are kept.")
+            if st.button("Delete permanently", icon=":material/delete:", key=f"del_{existing['id']}"):
+                repo.delete_activity(existing["id"])
+                st.toast(f"Deleted “{existing['title']}”", icon="🗑️")
+                st.rerun()
+
+
+@st.dialog("New activity", width="large")
+def new_activity_dialog() -> None:
+    _activity_form(None)
+
+
+@st.dialog("Edit activity", width="large")
+def edit_activity_dialog(activity: dict) -> None:
+    _activity_form(activity)
+
+
+# ---- header ----------------------------------------------------------------
+st.title("Roadmap")
+st.caption("Everything you plan to learn, are learning, or have finished.")
+
+if not activities:
+    empty_state("Your roadmap is empty.", "Add the first course, exam or webinar you plan.")
+    if st.button("New activity", icon=":material/add:", type="primary"):
+        new_activity_dialog()
+    st.stop()
+
+open_items = [a for a in activities if a["status"] in OPEN_STATUSES]
+labels = {a["id"]: when_label(a, today) for a in activities}
+late = [a for a in open_items if (lbl := labels[a["id"]]) and lbl.tone == "late"]
+next_90 = [a for a in open_items
+           if any(d and today <= d <= today + timedelta(days=90)
+                  for d in (_d(a.get("start_date")), _d(a.get("exam_date")), _d(a.get("end_date"))))]
+spend = pd.DataFrame(repo.spend_summary())
+to_pay = float(spend[spend["open"] & ~spend["committed"]]["amount_base"].sum()) if not spend.empty else 0.0
+
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("Open items", len(open_items),
+          f"{sum(a['status'] == 'it-happens-now' for a in activities)} in progress", delta_color="off",
+          delta_arrow="off", border=True)
+m2.metric("Scheduled next 90 days", len(next_90), border=True,
+          help="Open items that start, end or have an exam in the next 90 days.")
+m3.metric("Need an update", len(late), border=True,
+          help="Open items whose date has passed, or failed exams without a retake date.")
+m4.metric("Still to pay", money(to_pay, base), border=True,
+          help=f"Cost of open items not paid yet, converted to {base}.")
+
+# ---- filters ---------------------------------------------------------------
+top = st.columns([3, 2, 2, 1.3], vertical_alignment="bottom")
+query = top[0].text_input("Search", placeholder="Search title, code, pathway or comment", label_visibility="collapsed",
+                          icon=":material/search:")
+areas = top[1].multiselect("Knowledge area", [k.value for k in KnowledgeArea], placeholder="All areas",
+                           label_visibility="collapsed")
+types = top[2].multiselect("Type", [t.value for t in ActivityType], placeholder="All types",
+                           label_visibility="collapsed")
+if top[3].button("New activity", icon=":material/add:", type="primary", width="stretch"):
+    new_activity_dialog()
+
+
+def visible(a: dict) -> bool:
+    hay = " ".join(str(a.get(k) or "") for k in ("title", "code", "pathway", "comment")).lower()
+    if query and query.lower() not in hay:
+        return False
+    if areas and a.get("knowledge_area") not in areas:
+        return False
+    return not (types and a.get("activity_type") not in types)
+
+
+shown = [a for a in activities if visible(a)]
+if query or areas or types:
+    st.caption(f"Showing {len(shown)} of {len(activities)} items.")
+
+board_tab, timeline_tab, grid_tab = st.tabs(["Board", "Timeline", "Grid"])
+
+# ---- board -----------------------------------------------------------------
+with board_tab:
+    o1, o2, _ = st.columns([1.2, 1.2, 4])
+    show_parked = o1.toggle("Show parked", value=True, help="Priority 5 – Parked items.")
+    show_closed = o2.toggle("Show closed", value=False, help="Abandoned and failed-abandon items.")
+    groups = [g for g in STATUS_GROUPS if show_closed or g != "Closed"]
+    cols = st.columns(len(groups), gap="small")
+
+    def move(activity_id: str) -> None:
+        new = st.session_state[f"mv_{activity_id}"]
+        repo.upsert_activity({"id": activity_id, "status": new})
+        st.toast(f"Moved to {status_group(new)} ({new})", icon=":material/swap_horiz:")
+
+    def card(a: dict) -> None:
+        with st.container(border=True):
+            parked = a.get("priority") == 5
+            title = f":gray[{a['title']}]" if parked else f"**{a['title']}**"
+            st.markdown(f"{title}  \n{badge(a['activity_type'], 'gray')} {priority_badge(a.get('priority'))}")
+            lbl = labels[a["id"]]
+            if lbl:
+                icon = ":material/schedule:" if lbl.tone != "late" else ":material/warning:"
+                st.markdown(f":{TONE[lbl.tone]}[{icon} {lbl.text}]")
+            meta = [a.get("code") or ""]
+            if effort := effort_text(a):
+                meta.append(effort)
+            if a.get("cost_amount"):
+                meta.append(money(a["cost_amount"], a.get("cost_currency") or base))
+            m_col, e_col = st.columns([4, 1], gap="small", vertical_alignment="center")
+            m_col.caption(" · ".join(m for m in meta if m))
+            if a.get("comment"):
+                st.caption(f":material/chat_bubble: {a['comment'] if len(a['comment']) <= 60 else a['comment'][:58] + '…'}",
+                           help=a["comment"] if len(a["comment"]) > 60 else None)
+            if e_col.button(":material/edit:", key=f"ed_{a['id']}", help="Edit details", type="tertiary"):
+                edit_activity_dialog(a)
+            st.selectbox("Status", STATUS_OPTIONS, index=STATUS_OPTIONS.index(a["status"]),
+                         key=f"mv_{a['id']}", on_change=move, args=(a["id"],), label_visibility="collapsed")
+
+    for col, group in zip(cols, groups, strict=True):
+        items = sorted((a for a in shown if status_group(a["status"]) == group
+                        and (show_parked or a.get("priority") != 5)), key=board_key)
+        with col:
+            st.markdown(f"**{group}** {badge(str(len(items)), 'gray')}")
+            if not items:
+                st.caption("Nothing here.")
+            preview = items[:DONE_PREVIEW] if group in ("Done", "Closed") else items
+            for a in preview:
+                card(a)
+            if len(items) > len(preview):
+                with st.expander(f"{len(items) - len(preview)} older"):
+                    for a in items[len(preview):]:
+                        card(a)
+    st.caption(f"Change the status on a card to move it. Priority 5 items are **parked**: still open, but kept out "
+               f"of “Up next”. Status {status_badge('abandon')} closes an item for good.")
+
+# ---- timeline --------------------------------------------------------------
+with timeline_tab:
+    t1, _ = st.columns([2, 4])
+    with_done = t1.toggle(f"Include work finished in {today.year}", value=False)
+    window_start = date(today.year, 1, 1) if with_done else today - timedelta(days=60)
+    all_bars = timeline_bars(shown, today, include_done_since=date(today.year, 1, 1) if with_done else None)
+    bars = [b for b in all_bars if b.end > window_start]  # older open items show up as "Need an update" instead
+    undated = [a for a in shown if a["status"] in OPEN_STATUSES and not any(
+        a.get(k) for k in ("start_date", "end_date", "exam_date"))]
+    if not bars:
+        empty_state("Nothing to draw yet.", "Give roadmap items a start, end or exam date to see them here.")
+    else:
+        fig = go.Figure()
+        for group, color in GROUP_FILL.items():
+            mine = [b for b in bars if b.group == group]
+            if not mine:
+                continue
+            fig.add_trace(go.Bar(
+                name=group, orientation="h", y=[b.title for b in mine],
+                base=[b.start.isoformat() for b in mine],
+                x=[(b.end - b.start).days * 86_400_000 for b in mine],
+                marker=dict(color=color, line=dict(color="white", width=2), cornerradius=4),
+                customdata=[[f"{b.start:%d %b %Y}", f"{b.last:%d %b %Y}"] for b in mine],
+                hovertemplate="<b>%{y}</b><br>%{customdata[0]} – %{customdata[1]}<extra>" + group + "</extra>",
+            ))
+        exams = [b for b in bars if b.exam]
+        if exams:
+            fig.add_trace(go.Scatter(
+                name="Exam", mode="markers", y=[b.title for b in exams], x=[b.exam.isoformat() for b in exams],
+                marker=dict(symbol="diamond", size=11, color="#0b0b0b", line=dict(color="white", width=2)),
+                hovertemplate="<b>%{y}</b><br>Exam %{x|%d %b %Y}<extra></extra>",
+            ))
+        fig.add_vline(x=today.isoformat(), line_color="#8a8984", line_width=1, line_dash="dot")
+        fig.add_annotation(x=today.isoformat(), y=1, yref="paper", text="Today", showarrow=False, xanchor="left",
+                           xshift=4, yanchor="top", font=dict(size=11))
+        fig.update_layout(
+            barmode="overlay", height=90 + 30 * len({b.title for b in bars}), margin=dict(l=10, r=10, t=40, b=10),
+            legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, xanchor="left"), bargap=0.3,
+            xaxis=dict(type="date", range=[window_start.isoformat(),
+                                           (today + timedelta(days=300)).isoformat()],
+                       gridcolor="rgba(128,128,128,0.15)"),
+            yaxis=dict(autorange="reversed", categoryorder="array",
+                       categoryarray=list(dict.fromkeys(b.title for b in bars))),
+        )
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+        st.caption("Drag to pan, scroll to zoom, double-click to reset. Diamonds mark exam dates.")
+    if undated:
+        st.markdown(f"**Not scheduled yet** {badge(str(len(undated)), 'gray')}")
+        st.markdown("  ".join(f"{badge(a['title'], 'gray')}" for a in undated))
+
+# ---- grid ------------------------------------------------------------------
+with grid_tab:
+    df = activities_to_frame(shown)
+    # A new editor key after save/discard is the reliable way to clear the editor's pending edits.
+    grid_key = f"roadmap_grid_{st.session_state.setdefault('roadmap_grid_gen', 0)}"
+
+    edited = st.data_editor(
+        df,
+        key=grid_key,
+        hide_index=True,
+        num_rows="dynamic",
+        width="stretch",
+        height=520,
+        column_order=[c for c in df.columns if c != "id"],
+        column_config={
+            "code": st.column_config.TextColumn("Code", width="small", pinned=True),
+            "title": st.column_config.TextColumn("Title", required=True, width="large", pinned=True),
+            "activity_type": st.column_config.SelectboxColumn("Type", options=[t.value for t in ActivityType], required=True),
+            "status": st.column_config.SelectboxColumn("Status", options=STATUS_OPTIONS, required=True, default="planned"),
+            "priority": st.column_config.SelectboxColumn("Priority", options=list(PRIORITY_LABELS.values()), default=PRIORITY_LABELS[2]),
+            "delivery_method": st.column_config.SelectboxColumn("Delivery", options=[d.value for d in DeliveryMethod]),
+            "level": st.column_config.SelectboxColumn("Level", options=[lv.value for lv in Level]),
+            "knowledge_area": st.column_config.SelectboxColumn("Area", options=[k.value for k in KnowledgeArea]),
+            "start_date": st.column_config.DateColumn("Start", format="YYYY-MM-DD"),
+            "end_date": st.column_config.DateColumn("End", format="YYYY-MM-DD"),
+            "exam_date": st.column_config.DateColumn("Exam", format="YYYY-MM-DD"),
+            "hours": st.column_config.NumberColumn("Expected h", min_value=0, step=0.25,
+                                                   help="Expected effort in hours"),
+            "real_hours": st.column_config.NumberColumn("Real h", min_value=0, step=0.25,
+                                                        help="Real effort in hours; leave empty until logged"),
+            "cost_amount": st.column_config.NumberColumn("Cost", min_value=0, step=1, format="%.2f"),
+            "cost_currency": st.column_config.SelectboxColumn("Ccy", options=[c.value for c in Currency]),
+            "funding_source": st.column_config.SelectboxColumn("Funded by", options=[f.value for f in FundingSource]),
+            "pathway": st.column_config.TextColumn("Pathway"),
+            "comment": st.column_config.TextColumn("Comment", width="large", max_chars=4000),
+        },
+    )
+
+    state = st.session_state.get(grid_key, {})
+    dirty = bool(state.get("edited_rows") or state.get("added_rows") or state.get("deleted_rows"))
+    c1, c2, c3 = st.columns([1, 1, 4], vertical_alignment="center")
+    if c1.button("Save changes", type="primary", disabled=not dirty, width="stretch"):
+        kept_ids = set()
+        for rec in frame_to_records(edited):
+            kept_ids.add(repo.upsert_activity(rec)["id"])
+        for a in shown:
+            if a["id"] not in kept_ids:
+                repo.delete_activity(a["id"])
+        st.session_state["roadmap_grid_gen"] += 1
+        st.toast("Roadmap saved", icon="💾")
+        st.rerun()
+    if c2.button("Discard", disabled=not dirty, width="stretch"):
+        st.session_state["roadmap_grid_gen"] += 1
+        st.rerun()
+    c3.caption(":orange[Unsaved changes]" if dirty else
+               "Edit cells, add rows at the bottom, or select rows and press Delete. Changes apply when you save. "
+               "Search and filters above also apply here.")
