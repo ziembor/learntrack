@@ -24,7 +24,7 @@ STATE_FILL = {"active": "#0ca30c", "renew-soon": "#fab219", "renew-now": "#ec835
 STATE_BADGE = {"active": "green", "renew-soon": "orange", "renew-now": "red", "expired": "red", "no-expiry": "gray"}
 STATE_ICON = {"active": ":material/verified:", "renew-soon": ":material/schedule:", "renew-now": ":material/warning:",
               "expired": ":material/error:", "no-expiry": ":material/all_inclusive:"}
-ISSUERS = ["ISC2", "Microsoft", "ISACA", "CompTIA", "Other"]
+ISSUERS = ["ISC2", "ISACA", "PMI", "Microsoft", "CompTIA", "Other"]
 
 
 def _d(v: str | None) -> date | None:

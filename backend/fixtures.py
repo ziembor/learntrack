@@ -31,3 +31,17 @@ def transcript_sample() -> dict[str, Any]:
 
 def fx_rates() -> dict[str, Any]:
     return load("fx_rates.json")
+
+
+def tenant(slug: str) -> dict[str, Any]:
+    """A demo corporate tenant (fixtures/tenants/<slug>.json): name, currency, cost centers, domains."""
+    return load(f"tenants/{slug}.json")
+
+
+def tenant_slugs() -> list[str]:
+    return sorted(p.stem for p in (FIXTURES / "tenants").glob("*.json"))
+
+
+def tenant_members(slug: str) -> list[str]:
+    """Persona ids whose profile names this tenant, in a stable order."""
+    return [pid for pid in persona_ids() if persona(pid)["profile"].get("tenant") == slug]

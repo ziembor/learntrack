@@ -16,6 +16,9 @@ dependencies = [
     "httpx>=0.28",
     "pydantic-settings>=2.6",
     "python-multipart>=0.0.18",
+    "cryptography>=44",
+    "joserfc>=1.0",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]

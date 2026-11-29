@@ -1,0 +1,95 @@
+{
+  "profile": {
+    "id": "kim",
+    "display_name": "Kim Novak",
+    "headline": "Security analyst",
+    "base_currency": "EUR",
+    "bodies": [],
+    "onboarded": true,
+    "tenant": "kestrel",
+    "role": "learner",
+    "cost_center": "SEC"
+  },
+  "activities": [
+    {
+      "id": "ki-a01",
+      "code": "SY0-701",
+      "title": "CompTIA Security+ exam",
+      "activity_type": "exam",
+      "delivery_method": "Online Self-Paced",
+      "level": "Foundational",
+      "knowledge_area": "Security",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-02-01",
+      "end_date": "2026-05-05",
+      "exam_date": "2026-05-05",
+      "duration_minutes": 120,
+      "actual_minutes": 150,
+      "cost_amount": 404,
+      "cost_currency": "USD",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    },
+    {
+      "id": "ki-a02",
+      "code": "THM-SOC",
+      "title": "TryHackMe SOC Level 1 path",
+      "activity_type": "course",
+      "delivery_method": "Online Self-Paced",
+      "level": "Intermediate",
+      "knowledge_area": "Operations",
+      "status": "done",
+      "priority": 2,
+      "start_date": "2026-06-01",
+      "end_date": "2026-09-30",
+      "exam_date": null,
+      "duration_minutes": 2400,
+      "actual_minutes": 2700,
+      "cost_amount": 120,
+      "cost_currency": "EUR",
+      "funding_source": "subscription",
+      "pathway": ""
+    },
+    {
+      "id": "ki-a03",
+      "code": "CYSA",
+      "title": "CompTIA CySA+ exam",
+      "activity_type": "exam",
+      "delivery_method": "Online Self-Paced",
+      "level": "Intermediate",
+      "knowledge_area": "Operations",
+      "status": "prepare",
+      "priority": 1,
+      "start_date": "2026-11-01",
+      "end_date": null,
+      "exam_date": "2027-01-20",
+      "duration_minutes": 165,
+      "actual_minutes": null,
+      "cost_amount": 404,
+      "cost_currency": "USD",
+      "funding_source": "employer-budget",
+      "pathway": ""
+    }
+  ],
+  "credentials": [
+    {
+      "id": "ki-c01",
+      "cert_id": "SY0-701",
+      "name": "CompTIA Security+",
+      "issuer": "CompTIA",
+      "kind": "certification",
+      "credential_number": "DEMO-KI-01",
+      "earned": "2026-05-05",
+      "expires": "2029-05-05",
+      "source": "manual",
+      "badge_url": ""
+    }
+  ],
+  "cycles": [],
+  "passed_exams": [
+    "SY0-701"
+  ],
+  "cpe_entries": [],
+  "evidence": []
+}

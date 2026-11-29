@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import time
 from datetime import date
 
 import pandas as pd
 import streamlit as st
 
 from app_ui.components.widgets import STATE_COLORS, badge, money, num, parse_date
+from app_ui.data.jobs_view import job_status
 from app_ui.data.repository import data_mode, get_repo
-from app_ui.data.settings_view import ISC2_CERTS, convert, new_isc2_cycle, next_amf_due
+from app_ui.data.settings_view import DEFAULT_FEE, convert, new_cycle, next_amf_due, requirement_text
+from backend.domain.cpe_rules import PROFILES
 from backend.domain.enums import Currency
+from backend.domain.team import ROLE_LABELS
 
 repo = get_repo()
 profile = repo.get_profile()
@@ -18,7 +22,8 @@ CCYS = [c.value for c in Currency]
 st.title("Settings")
 st.caption("Your profile, the CPE cycles you track, currencies, and your data.")
 
-profile_tab, cycles_tab, money_tab, data_tab = st.tabs(["Profile", "CPE cycles", "Currency & rates", "Your data"])
+profile_tab, cycles_tab, money_tab, data_tab = st.tabs(["Profile", "CPE cycles", "Currency & rates", "Your data"],
+                                                      key="settings_tabs")
 
 # ---- profile ------------------------------------------------------------------
 with profile_tab:
@@ -27,8 +32,12 @@ with profile_tab:
         name = st.text_input("Display name", value=profile["display_name"], max_chars=200)
         headline = st.text_input("Role or headline", value=profile.get("headline") or "", max_chars=200,
                                  placeholder="e.g. Security engineer, cloud and identity")
+        corporate = profile.get("tenant_kind") == "corporate"
         base = st.radio("Base currency", CCYS, index=CCYS.index(profile["base_currency"]), horizontal=True,
-                        help="Every cost keeps its original currency. Totals are shown in this one.")
+                        disabled=corporate,
+                        help=(f"Set for everyone at {profile.get('tenant_name')} by its Tenant Admin."
+                              if corporate else
+                              "Every cost keeps its original currency. Totals are shown in this one."))
         if st.form_submit_button("Save profile", type="primary"):
             if not name.strip():
                 st.error("The display name cannot be empty.")
@@ -43,60 +52,85 @@ with profile_tab:
         bodies = profile.get("bodies") or []
         st.markdown(f"Base currency {badge(profile['base_currency'], 'blue')}  \n"
                     f"Certifying bodies {' '.join(badge(b, 'gray') for b in bodies) if bodies else ':gray[none]'}")
-        st.caption("Sign-in with your organisation account (Microsoft Entra and others) arrives in a later phase. "
-                   "Until then the demo user is picked in the sidebar.")
+        if repo.auth_mode != "oidc":
+            st.caption("Demo mode: the user is picked in the sidebar. With an OIDC provider configured, people "
+                       "sign in with their organisation account instead (see README).")
 
 # ---- CPE cycles -----------------------------------------------------------------
+BODY_NOTES = {
+    "ISC2": "Cycle length and fee follow your membership type.",
+    "ISACA": "ISACA counts calendar years: cycles start on 1 January. Fees are billed yearly, due 31 December.",
+    "PMI": "PMI renews once per 3-year cycle. After the cycle ends there is a 12-month suspension period.",
+}
+
+
 @st.dialog("Add a CPE cycle")
 def add_cycle_dialog(existing: set[str]) -> None:
-    st.caption("For an ISC2 certification. The cycle length, CPE requirement and maintenance fee follow the "
-               "membership type.")
-    with st.form("new_cycle", border=False):
-        free = [c for c in ISC2_CERTS if c not in existing]
-        cert = st.selectbox("Certification", free)
-        c1, c2 = st.columns(2)
-        membership = c1.selectbox("Membership", ["member", "associate"],
-                                  help="Members: 3-year cycle. Associates: 1-year cycle.")
-        start = c2.date_input("Current cycle started", value=date(today.year, 1, 1), format="YYYY-MM-DD",
-                              max_value=today)
-        also_cred = st.checkbox("Also add it to my credentials", value=True)
-        if st.form_submit_button("Add cycle", type="primary"):
-            cycle, credential = new_isc2_cycle(cert, membership, start)
-            repo.add_cycle(cycle)
-            if also_cred and not any(c["cert_id"] == cert for c in repo.list_credentials()):
-                repo.add_credential(credential)
-            if "ISC2" not in (profile.get("bodies") or []):
-                repo.update_profile(bodies=[*(profile.get("bodies") or []), "ISC2"])
-            st.toast(f"Added {cert} cycle {cycle['start']} – {cycle['end']}", icon="✅")
-            st.rerun()
+    body = st.segmented_control("Certifying body", list(PROFILES), default="ISC2", key="nc_body")
+    body = body or "ISC2"
+    p = PROFILES[body]
+    st.caption(BODY_NOTES[body])
+    free = [c for c in p.certifications if c not in existing]
+    if not free:
+        st.info(f"You already track every {body} certification LearnTrack knows.", icon=":material/info:")
+        return
+    cert = st.selectbox("Certification", free, key=f"nc_cert_{body}")
+    c1, c2 = st.columns(2)
+    if len(p.memberships) > 1:
+        membership = c1.selectbox("Membership", list(p.memberships), key="nc_membership",
+                                  format_func=lambda m: p.tier_labels.get(m, m))
+    else:
+        membership = p.memberships[0]
+        c1.text_input("Requirement tier", value=p.tier_labels.get(p.tier(cert), ""), disabled=True,
+                      help="Follows the certification.")
+    start = c2.date_input("Current cycle started", value=date(today.year, 1, 1), format="YYYY-MM-DD",
+                          max_value=today, key="nc_start")
+    st.markdown(f":material/rule: {requirement_text(body, cert, membership)}")
+    fee_default = float(DEFAULT_FEE.get(body, {}).get(membership, 0))
+    fee = st.number_input(f"{p.fee_label.capitalize()} (USD)", min_value=0.0, value=fee_default, step=5.0,
+                          key=f"nc_fee_{body}_{membership}",
+                          help="Suggested amount only. Check your invoice: members and non-members pay differently.")
+    also_cred = st.checkbox("Also add it to my credentials", value=True, key="nc_cred")
+    if st.button("Add cycle", type="primary", key="nc_add"):
+        cycle, credential = new_cycle(body, cert, membership, start, fee)
+        repo.add_cycle(cycle)
+        if also_cred and not any(c["cert_id"] == cert for c in repo.list_credentials()):
+            repo.add_credential(credential)
+        if body not in (profile.get("bodies") or []):
+            repo.update_profile(bodies=[*(profile.get("bodies") or []), body])
+        st.toast(f"Added {cert} cycle {cycle['start']} – {cycle['end']}", icon="✅")
+        st.rerun()
 
 
 with cycles_tab:
     summary = {rec["credential"]: (prog, roll) for rec, prog, roll in repo.cycle_summary()}
     cycles = repo.list_cycles()
     top_l, top_r = st.columns([4, 1.3], vertical_alignment="center")
-    top_l.caption("A CPE cycle keeps an ISC2 certification valid: earn the credits and pay the annual maintenance "
-                  "fee (AMF) each year.")
+    top_l.caption("A CPE cycle keeps an ISC2, ISACA or PMI certification valid: earn the credits (PMI calls them "
+                  "PDUs) and pay the maintenance or renewal fee.")
     if top_r.button("Add cycle", icon=":material/add:", type="primary", width="stretch"):
         add_cycle_dialog({c["credential"] for c in cycles})
     if not cycles:
-        st.info("No CPE cycles yet. Add one for each ISC2 certification you hold.", icon=":material/info:")
+        st.info("No CPE cycles yet. Add one for each certification you keep valid with CPE.", icon=":material/info:")
     for c in cycles:
         prog, _roll = summary.get(c["credential"], (None, None))
+        rules = PROFILES.get(c.get("body") or "ISC2", PROFILES["ISC2"])
+        tier_label = c["membership"] if len(rules.memberships) > 1 else rules.tier_labels.get(rules.tier(c["credential"]), "")
+        fee_name = rules.fee_label.capitalize()
         with st.container(border=True):
-            head = (f"**{c['credential']}** · {c['body']} {c['membership']} · "
+            head = (f"**{c['credential']}** · {c['body']} {tier_label} · "
                     f"{parse_date(c['start']):%d %b %Y} – {parse_date(c['end']):%d %b %Y}")
             if prog:
                 head += f" {badge(prog.state, STATE_COLORS[prog.state])}"
             st.markdown(head)
             if prog:
-                st.progress(prog.pct, text=f"{num(prog.counted_total)} of {num(prog.required_total)} CPE · "
+                st.progress(prog.pct, text=f"{num(prog.counted_total)} of {num(prog.required_total)} {rules.unit} · "
                                            f"{prog.days_left} days left")
             due = parse_date(c.get("amf_due"))
             fee = money(c["amf_amount"], c["amf_currency"])
             a1, a2 = st.columns([3, 2], vertical_alignment="center")
             if c.get("amf_paid"):
-                a1.markdown(f":green[:material/check_circle:] Annual maintenance fee {fee} paid"
+                a1.markdown(f":green[:material/check_circle:] {fee_name} {fee} paid"
                             + (f" (was due {due:%d %b %Y})" if due else ""))
                 if a2.button("Undo", key=f"amf_undo_{c['credential']}", type="tertiary"):
                     repo.update_cycle(c["credential"], amf_paid=False)
@@ -105,7 +139,7 @@ with cycles_tab:
                 days = (due - today).days
                 tone = "red" if days < 0 or days <= 30 else ("orange" if days <= 90 else "gray")
                 when = f"overdue by {-days} days" if days < 0 else f"due in {days} days"
-                a1.markdown(f":{tone}[:material/payments:] Annual maintenance fee **{fee}** {when} "
+                a1.markdown(f":{tone}[:material/payments:] {fee_name} **{fee}** {when} "
                             f"({due:%d %b %Y})")
                 nxt = next_amf_due(c)
                 if a2.button("Mark as paid", key=f"amf_pay_{c['credential']}", icon=":material/done:",
@@ -129,10 +163,27 @@ with money_tab:
     left, right = st.columns([2, 3], gap="large")
     with left:
         st.markdown("**Exchange rates**")
-        st.caption(f"{fx['source']}, as of {fx['as_of']}. A daily ECB/NBP sync replaces these in a later phase.")
+        st.caption(f"{fx['source']}, as of {fx['as_of']}. "
+                   + ("Demo rates: they are not fetched in the prototype." if data_mode() == "mock" else
+                      "Refreshed automatically every working day after the ECB publishes (about 16:00 CET)."))
         st.dataframe(pd.DataFrame([{"Currency": k, "Per 1 EUR": float(v)} for k, v in rates.items()]),
                      hide_index=True, width="stretch",
                      column_config={"Per 1 EUR": st.column_config.NumberColumn(format="%.4f")})
+        colour, line = job_status(repo.last_fx_sync())
+        st.markdown(f":{colour}[:material/sync:] {line}")
+        if st.button("Refresh rates now", icon=":material/refresh:",
+                     help="Queues a background job that fetches today's ECB reference rates."):
+            job = repo.refresh_fx()
+            with st.spinner("Waiting for the background worker…"):
+                deadline = time.monotonic() + 15
+                while job["status"] in ("queued", "running") and time.monotonic() < deadline:
+                    time.sleep(0.5)
+                    job = repo.get_job(job["id"])
+            if job["status"] in ("queued", "running"):
+                st.toast("Refresh queued. Is the worker running? (uv run python -m backend.worker)", icon="⏳")
+            elif job["status"] == "done":
+                st.toast("Exchange rates refreshed", icon="💱")
+            st.rerun()
     with right, st.container(border=True):
         st.markdown("**Quick converter**")
         c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")
@@ -164,21 +215,29 @@ with data_tab:
         st.download_button("Download my data (.json)", repo.export_json(),
                            file_name=f"learntrack_{repo.persona_id}_{today:%Y%m%d}.json", mime="application/json",
                            icon=":material/download:", type="primary")
-    with right, st.container(border=True):
-        st.markdown("**Start over**")
-        st.caption("Discard your changes and reload this demo user's sample data."
-                   + (" Your edits only live in this browser session." if mode == "mock"
-                      else " This rewrites the demo user's data in PostgreSQL."))
-        with st.popover("Reset demo data…", icon=":material/restart_alt:"):
-            st.markdown("**Discard all your changes?** This cannot be undone.")
-            confirmed = st.button("Yes, reset", type="primary", icon=":material/restart_alt:")
-        if confirmed:
-            repo.reset()
-            st.toast("Demo data reloaded", icon="🔄")
-            st.rerun()
+    if repo.auth_mode == "oidc":
+        with right, st.container(border=True):
+            st.markdown("**Account**")
+            st.caption(f"Signed in as **{profile.get('email') or profile.get('display_name') or 'you'}**. "
+                       "Your workspace is saved in PostgreSQL. Deleting an account is not available yet.")
+    else:
+        with right, st.container(border=True):
+            st.markdown("**Start over**")
+            st.caption("Discard your changes and reload this demo user's sample data."
+                       + (" Your edits only live in this browser session." if mode == "mock"
+                          else " This rewrites the demo user's data in PostgreSQL."))
+            with st.popover("Reset demo data…", icon=":material/restart_alt:"):
+                st.markdown("**Discard all your changes?** This cannot be undone.")
+                confirmed = st.button("Yes, reset", type="primary", icon=":material/restart_alt:")
+            if confirmed:
+                repo.reset()
+                st.toast("Demo data reloaded", icon="🔄")
+                st.rerun()
     st.caption(f"Data source: **{'demo fixtures in this browser session' if mode == 'mock' else 'LearnTrack API'}** "
                f"(`LEARNTRACK_DATA={mode}`).")
 
-    st.divider()
-    st.caption(":material/construction: Team and organisation settings (sign-in domains, members and roles, cost "
-               "centres, team skill matrix, budgets and audit exports) are planned for a later milestone.")
+    if profile.get("tenant_kind") == "corporate":
+        st.divider()
+        st.caption(f"You are a **{ROLE_LABELS.get(profile.get('role'), profile.get('role'))}** at "
+                   f"**{profile.get('tenant_name')}**. Your learning data is visible to your organisation's Managers "
+                   "and Auditors (skill matrix, budgets, CPE audit packs); every audit export is logged.")

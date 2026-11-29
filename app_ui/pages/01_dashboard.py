@@ -10,6 +10,7 @@ from app_ui.components.widgets import STATE_COLORS, badge, empty_state, money, n
 from app_ui.data.insights import agenda, attention_items, effort_summary, learning_year
 from app_ui.data.repository import get_repo
 from backend.domain.enums import OPEN_STATUSES
+from backend.domain.workspace import profile_for
 
 # Chart colours (reference palette, light steps): one hue for "how much", gray for references.
 BLUE = "#2a78d6"
@@ -28,6 +29,12 @@ credentials = repo.list_credentials()
 cycles = repo.cycle_summary()
 spend = pd.DataFrame(repo.spend_summary(year=today.year))
 activities = repo.list_activities()
+
+
+def rules_for(rec: dict):
+    return profile_for(rec.get("body"))
+
+
 entries = repo.list_cpe_entries()
 evidence_ids = {e["entry_id"] for e in repo.list_evidence()}
 
@@ -49,7 +56,7 @@ k1, k2, k3, k4, k5 = st.columns([1, 1, 1, 1, 1.35])
 if cycles:
     rec, prog, _roll = cycles[0]
     k1.metric(
-        f"{rec['credential']} CPE",
+        f"{rec['credential']} {rules_for(rec).unit}",
         f"{num(prog.counted_total)} / {num(prog.required_total)}",
         f"{float(prog.counted_total - prog.expected_by_now):+.1f} vs. pace",
         help=f"Credits counted in this cycle. Even pace = {num(prog.expected_by_now)} credits by today.",
@@ -131,17 +138,21 @@ with left:
         empty_state("No CPE cycle yet.", "Set one up under Settings.")
     for rec, prog, roll in cycles:
         start, end = parse_date(rec["start"]), parse_date(rec["end"])
+        rules = rules_for(rec)
+        unit = rules.unit
+        tier_label = (rec["membership"] if len(rules.memberships) > 1
+                      else rules.tier_labels.get(rules.tier(rec["credential"]), ""))
         with st.container(border=True):
             st.markdown(
-                f"**{rec['credential']}** · {rec['body']} {rec['membership']} cycle {start:%b %Y} – {end:%b %Y}  "
+                f"**{rec['credential']}** · {rec['body']} {tier_label} · cycle {start:%b %Y} – {end:%b %Y}  "
                 f"{badge(prog.state, STATE_COLORS[prog.state])}"
             )
             req_b = prog.required_total - prog.required_group_a
             m1, m2, m3 = st.columns(3)
             for col, label, have, need in (
                 (m1, "Total", prog.counted_total, prog.required_total),
-                (m2, "Group A (domain-related)", prog.group_a, prog.required_group_a),
-                (m3, "Group B (counted)", min(prog.group_b, req_b), req_b),
+                (m2, f"{rules.group_labels['A']} (minimum)", prog.group_a, prog.required_group_a),
+                (m3, f"{rules.group_labels['B']} (counted)", min(prog.group_b, req_b), req_b),
             ):
                 with col:
                     st.caption(label)
@@ -159,12 +170,12 @@ with left:
             fig = go.Figure()
             fig.add_trace(go.Scatter(
                 x=[start, end], y=[0, float(prog.required_total)], name="Even pace", mode="lines",
-                line=dict(dash="dot", color=REF_GRAY, width=2), hovertemplate="Even pace: %{y:.0f} CPE<extra></extra>",
+                line=dict(dash="dot", color=REF_GRAY, width=2), hovertemplate="Even pace: %{y:.0f} " + unit + "<extra></extra>",
             ))
             fig.add_trace(go.Scatter(
                 x=xs, y=ys, name="Earned", mode="lines+markers", line_shape="hv",
                 line=dict(color=BLUE, width=2), marker=dict(size=8, color=BLUE, line=dict(color="white", width=2)),
-                hovertemplate="%{x|%d %b %Y}: %{y:g} CPE<extra></extra>",
+                hovertemplate="%{x|%d %b %Y}: %{y:g} " + unit + "<extra></extra>",
             ))
             fig.add_hline(y=float(prog.required_total), line_dash="dash", line_color=REF_GRAY, line_width=1,
                           annotation_text=f"Required {num(prog.required_total)}", annotation_position="top left")
@@ -172,15 +183,17 @@ with left:
             fig.add_annotation(x=today.isoformat(), y=0.02, yref="paper", text="Today", showarrow=False, xanchor="left",
                                xshift=4, font=dict(size=11))
             fig.update_layout(height=300, margin=dict(l=10, r=10, t=20, b=10), hovermode="x unified",
-                              legend=dict(orientation="h", y=1.08, x=1, xanchor="right"), yaxis_title="CPE",
+                              legend=dict(orientation="h", y=1.08, x=1, xanchor="right"), yaxis_title=unit,
                               yaxis=dict(rangemode="tozero", gridcolor="rgba(128,128,128,0.15)"),
                               xaxis=dict(showgrid=False))
             st.plotly_chart(fig, width="stretch", key=f"burnup-{rec['credential']}")
             per_month = float(prog.remaining_total) / max(prog.days_left / 30.4, 1)
-            note = (f"{prog.days_left} days left · about **{per_month:.1f} CPE per month** to finish on time"
+            note = (f"{prog.days_left} days left · about **{per_month:.1f} {unit} per month** to finish on time"
                     if prog.remaining_total > 0 and prog.days_left > 0 else f"{prog.days_left} days left")
             if roll:
-                note += f" · {num(roll)} CPE will roll over to the next cycle"
+                note += f" · {num(roll)} {unit} will roll over to the next cycle"
+            if prog.annual_minimum:
+                note += (f" · {today.year}: {num(prog.year_earned)} of {num(prog.annual_minimum)} required this year")
             st.caption(note)
 
 with right:

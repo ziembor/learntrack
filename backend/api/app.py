@@ -1,17 +1,34 @@
-"""LearnTrack API (phase 2): `uv run uvicorn backend.api.app:app --port 8000`."""
+"""LearnTrack API: `uv run uvicorn backend.api.app:app --port 8000`.
 
-from __future__ import annotations
+Sign-in: OIDC sessions (ADR-16) via the X-Session-Id header, or the dev X-Dev-User header when enabled.
+"""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Annotated, Any
 
+import httpx
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.api.schemas import ActivityIn, CpeEntryIn, CredentialIn, CredentialPatch, CycleIn, CyclePatch, ProfilePatch
+from backend.api.schemas import (
+    ActivityIn,
+    CpeEntryIn,
+    CredentialIn,
+    CredentialPatch,
+    CycleIn,
+    CyclePatch,
+    NotificationsRead,
+    ProfilePatch,
+)
+from backend.auth.crypto import TokenCipher
+from backend.auth.oidc import OidcClient
+from backend.api.team_routes import add_team_routes
+from backend.auth.routes import add_auth_routes
+from backend.auth.sessions import resolve_session
 from backend.db import make_engine, make_sessionmaker
 from backend.domain import workspace as ws
 from backend.models import Tenant, User
@@ -24,20 +41,40 @@ API = "/api/v1"
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    # Fail at start-up, not at the first sign-in, if OIDC is half configured (ADR-16).
+    cipher = None
+    if settings.oidc_enabled:
+        if not settings.oidc_client_id:
+            raise RuntimeError("OIDC_ISSUER_URL is set but OIDC_CLIENT_ID is not.")
+        cipher = TokenCipher(settings.session_encryption_key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings.database_url)
         app.state.sessionmaker = make_sessionmaker(engine)
-        yield
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            app.state.oidc = OidcClient(
+                http, settings.oidc_issuer_url, settings.oidc_client_id, settings.oidc_client_secret,
+                f"{settings.public_api_url}/auth/callback", settings.oidc_scopes,
+            ) if settings.oidc_enabled else None
+            yield
         await engine.dispose()
 
-    app = FastAPI(title="LearnTrack API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="LearnTrack API", version="0.3.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.token_cipher = cipher
 
     @app.exception_handler(NotFound)
     async def _not_found(_: Request, exc: NotFound) -> JSONResponse:
         return JSONResponse({"detail": "Not found"}, status_code=404)
+
+    @app.exception_handler(PermissionError)
+    async def _forbidden(_: Request, exc: PermissionError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=403)
+
+    @app.exception_handler(ValueError)
+    async def _invalid(_: Request, exc: ValueError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=422)
 
     async def session(request: Request) -> AsyncIterator[AsyncSession]:
         async with request.app.state.sessionmaker() as s, s.begin():
@@ -45,18 +82,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Session = Annotated[AsyncSession, Depends(session)]
 
-    async def current_store(s: Session, x_dev_user: Annotated[str | None, Header()] = None) -> WorkspaceStore:
-        if not settings.dev_login:
-            raise HTTPException(401, "Sign-in is not configured (dev login disabled, OIDC arrives in phase 3).")
-        if not x_dev_user:
-            raise HTTPException(401, "Missing X-Dev-User header.")
-        user = await s.scalar(select(User).where(User.dev_login == x_dev_user))
-        if user is None:
-            raise HTTPException(401, "Unknown demo user.")
+    async def current_store(
+        s: Session,
+        x_session_id: Annotated[str | None, Header()] = None,
+        x_dev_user: Annotated[str | None, Header()] = None,
+    ) -> WorkspaceStore:
+        """Who is calling. The session id comes only from the X-Session-Id header (never the cookie), so a
+        browser cannot be made to send authenticated API writes cross-site (ADR-16)."""
+        user = None
+        if x_session_id and settings.oidc_enabled:
+            user = await resolve_session(s, x_session_id, settings.session_idle_minutes)
+            if user is None:
+                raise HTTPException(401, "Your session has ended. Sign in again.")
+        elif x_dev_user and settings.dev_login_enabled:
+            user = await s.scalar(select(User).where(User.dev_login == x_dev_user))
+            if user is None:
+                raise HTTPException(401, "Unknown demo user.")
+        else:
+            raise HTTPException(401, "Not signed in.")
         tenant = await s.get(Tenant, user.tenant_id)
-        return WorkspaceStore(s, user, tenant, today())
+        allow = settings.platform_admin_set
+        return WorkspaceStore(s, user, tenant, today(),
+                              platform_admin=bool(allow & {user.email or "", user.dev_login or ""} - {""}))
 
     Store = Annotated[WorkspaceStore, Depends(current_store)]
+    add_auth_routes(app, settings, session)
+    add_team_routes(app, current_store)
 
     # ---- health / dev ---------------------------------------------------------
     @app.get("/healthz")
@@ -66,7 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get(f"{API}/dev/personas")
     async def personas(s: Session) -> list[dict[str, Any]]:
-        if not settings.dev_login:
+        if not settings.dev_login_enabled:
             raise HTTPException(404)
         users = await s.scalars(select(User).where(User.dev_login.is_not(None)).order_by(User.dev_login))
         out = []
@@ -76,6 +127,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(f"{API}/dev/reset", status_code=204)
     async def reset(store: Store) -> None:
+        if not settings.dev_login_enabled or not store.user.dev_login:
+            raise HTTPException(404, "Only demo users can be reset.")
         await load_persona(store.s, store.user, store.tenant)
 
     # ---- profile --------------------------------------------------------------
@@ -215,6 +268,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get(f"{API}/fx")
     async def fx(store: Store) -> dict[str, Any]:
         return await store.fx_info()
+
+    @app.post(f"{API}/fx/refresh", status_code=202)
+    async def fx_refresh(store: Store) -> dict[str, Any]:
+        """Queue an ECB rate sync now (ADR-17); the worker runs it. Poll /jobs/{id} for the outcome."""
+        return await store.refresh_fx(datetime.now(timezone.utc).strftime("%Y%m%d%H%M"))
+
+    @app.get(f"{API}/fx/last-sync")
+    async def fx_last_sync(store: Store) -> dict[str, Any] | None:
+        return await store.last_fx_job()
+
+    @app.get(f"{API}/jobs/{{job_id}}")
+    async def job(job_id: str, store: Store) -> dict[str, Any]:
+        return await store.get_job(job_id)
+
+    # ---- notifications ----------------------------------------------------------------
+    @app.get(f"{API}/notifications")
+    async def notifications(store: Store, unread: bool = Query(False)) -> list[dict[str, Any]]:
+        return await store.list_notifications(unread)
+
+    @app.post(f"{API}/notifications/read")
+    async def notifications_read(body: NotificationsRead, store: Store) -> dict[str, int]:
+        return {"updated": await store.mark_notifications_read(body.ids)}
 
     @app.get(f"{API}/export")
     async def export(store: Store) -> dict[str, Any]:

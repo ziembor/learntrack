@@ -12,13 +12,16 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import fixtures
+from backend.domain import team
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import ValidationResult
+from backend.jobs import queue
 from backend.models import (
+    BackgroundJob,
     CpeCycle,
     CpeEntry,
     Credential,
@@ -26,6 +29,7 @@ from backend.models import (
     EvidenceFile,
     FxRate,
     LearningActivity,
+    Notification,
     PassedExam,
     Tenant,
     User,
@@ -107,11 +111,18 @@ def _coerce(field: str, value: Any) -> Any:
 
 
 class WorkspaceStore:
-    def __init__(self, session: AsyncSession, user: User, tenant: Tenant, today: date) -> None:
+    def __init__(self, session: AsyncSession, user: User, tenant: Tenant, today: date,
+                 platform_admin: bool = False) -> None:
         self.s = session
         self.user = user
         self.tenant = tenant
         self.today = today
+        self.platform_admin = platform_admin or user.is_platform_admin
+
+    @property
+    def role(self) -> str:
+        """The caller's effective role (ADR-18): owners of personal workspaces administer them."""
+        return team.effective_role(self.user.role, self.tenant.kind)
 
     def _scope(self, model):
         return select(model).where(model.tenant_id == self.tenant.id, model.user_id == self.user.id)
@@ -125,13 +136,21 @@ class WorkspaceStore:
             "base_currency": self.tenant.base_currency,
             "bodies": list(self.user.bodies or []),
             "onboarded": self.user.onboarded,
+            "email": self.user.email,
+            "role": self.role,
+            "tenant_kind": self.tenant.kind,
+            "tenant_name": self.tenant.name,
+            "is_platform_admin": self.platform_admin,
         }
 
     async def update_profile(self, fields: Record) -> Record:
         for key in ("display_name", "headline", "bodies", "onboarded"):
             if key in fields:
                 setattr(self.user, key, fields[key])
-        if "base_currency" in fields:
+        if "base_currency" in fields and fields["base_currency"] != self.tenant.base_currency:
+            if self.tenant.kind == "corporate":
+                # A team setting: only a Tenant Admin changes it, from the Admin page (audited).
+                raise PermissionError("Your organisation's base currency is set by its Tenant Admin.")
             self.tenant.base_currency = fields["base_currency"]
         await self.s.flush()
         return self.profile()
@@ -406,6 +425,41 @@ class WorkspaceStore:
             "rates": {r.currency: str(r.per_eur.normalize()) for r in rows},
         }
 
+    async def last_fx_job(self) -> Record | None:
+        """The most recent FX sync (scheduled or manual), for "last refreshed" in the UI."""
+        # Ignore jobs the scheduler queued ahead of time (run_at later today): they have not started yet.
+        row = await self.s.scalar(select(BackgroundJob)
+                                  .where(BackgroundJob.kind == "fx.sync", BackgroundJob.run_at <= func.now())
+                                  .order_by(BackgroundJob.run_at.desc(), BackgroundJob.created_at.desc()).limit(1))
+        return None if row is None else queue.job_dict(row.__dict__)
+
+    async def refresh_fx(self, now_key: str) -> Record:
+        """Queue an FX sync now. One per minute per workspace: double clicks return the same job."""
+        job, _ = await queue.enqueue(self.s, "fx.sync", dedupe_key=f"fx.sync:manual:{self.tenant.id}:{now_key}",
+                                     tenant_id=self.tenant.id, user_id=self.user.id, max_attempts=3)
+        return job
+
+    async def get_job(self, job_id: Any) -> Record:
+        row = await self.s.get(BackgroundJob, _uuid(job_id))
+        if row is None or row.user_id != self.user.id:
+            raise NotFound(job_id)
+        return queue.job_dict(row.__dict__)
+
+    # ---- notifications -----------------------------------------------------------
+    async def list_notifications(self, unread_only: bool = False) -> list[Record]:
+        q = select(Notification).where(Notification.user_id == self.user.id)
+        if unread_only:
+            q = q.where(Notification.read_at.is_(None))
+        rows = await self.s.scalars(q.order_by(Notification.created_at.desc(), Notification.id.desc()).limit(200))
+        return [notification_dict(n) for n in rows]
+
+    async def mark_notifications_read(self, ids: list[str] | None) -> int:
+        q = (update(Notification).where(Notification.user_id == self.user.id, Notification.read_at.is_(None))
+             .values(read_at=func.now()))
+        if ids is not None:
+            q = q.where(Notification.id.in_([_uuid(i) for i in ids]))
+        return (await self.s.execute(q)).rowcount or 0
+
     async def spend_summary(self, year: int | None) -> list[Record]:
         fx = await self.fx_info()
         return ws.spend_rows(await self.list_activities(), self.tenant.base_currency, fx["rates"], year)
@@ -423,7 +477,19 @@ class WorkspaceStore:
 
     async def wipe(self) -> None:
         """Dev reset: remove everything this user owns (the tenant row stays)."""
-        for model in (EvidenceFile, CpeEntry, CpeCycle, PassedExam, Credential, LearningActivity):
-            await self.s.execute(delete(model).where(model.tenant_id == self.tenant.id))
-        await self.s.execute(delete(EvidenceBlob).where(EvidenceBlob.tenant_id == self.tenant.id))
+        # By user, never by tenant: in a corporate tenant the colleagues' data must survive (ADR-18).
+        blob_ids = set(await self.s.scalars(
+            select(EvidenceFile.blob_id).join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
+            .where(CpeEntry.user_id == self.user.id)))
+        for model in (Notification, CpeEntry, CpeCycle, PassedExam, Credential, LearningActivity):
+            await self.s.execute(delete(model).where(model.user_id == self.user.id))  # evidence_files cascade
         await self.s.flush()
+        await self._drop_unused_blobs(blob_ids)
+
+
+def notification_dict(n: Notification) -> Record:
+    return {
+        "id": str(n.id), "kind": n.kind, "ref_id": _iso(n.ref_id), "threshold": n.threshold, "title": n.title,
+        "body": n.body, "due_date": _iso(n.due_date), "created_at": n.created_at.isoformat(),
+        "read": n.read_at is not None,
+    }

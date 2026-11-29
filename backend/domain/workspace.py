@@ -70,11 +70,16 @@ def validate_cpe(
     entries: Iterable[Mapping[str, Any]],
     passed_exams: Iterable[str],
 ) -> ValidationResult:
+    credential = entry.get("credential", "")
+    cycle = next((c for c in cycles if c["credential"] == credential), None)
+    profile = profile_for(cycle.get("body") if cycle else None)
+    tier = profile.tier(credential, cycle.get("membership") or "member") if cycle else None
     return cpe_rules.validate_entry(
         to_entry(entry),
-        profile_for(body_for(cycles, entry.get("credential", ""))),
+        profile,
         existing=[to_entry(e) for e in entries],
         passed_exam_codes=list(passed_exams),
+        tier=tier,
     )
 
 
@@ -120,7 +125,7 @@ def progress_from_dict(d: Mapping[str, Any]) -> CycleProgress:
     for k, v in d.items():
         if k == "grace_end":
             kwargs[k] = to_date(v)
-        elif k in ("days_left", "state"):
+        elif k in ("days_left", "state", "missed_years"):
             kwargs[k] = v
         else:
             kwargs[k] = Decimal(str(v))

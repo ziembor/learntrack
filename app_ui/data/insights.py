@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from typing import Any, Iterable, Mapping
 
 from backend.domain.enums import OPEN_STATUSES
-from backend.domain.workspace import to_date
+from backend.domain.workspace import profile_for, to_date
 
 Record = Mapping[str, Any]
 
@@ -67,27 +67,48 @@ def attention_items(
             ))
 
     for rec, prog, _ in cycles:
-        if prog.state == "behind":
+        rules = profile_for(rec.get("body"))
+        unit = rules.unit
+        if prog.missed_years and prog.state not in ("complete", "grace", "lapsed"):
+            items.append(Attention(
+                "critical",
+                f"**{rec['credential']}**: {prog.missed_years} year{'s' if prog.missed_years != 1 else ''} of this "
+                f"cycle below the {prog.annual_minimum:g} {unit} annual minimum.",
+                PAGE_CPE, f"Log {unit}", 0,
+            ))
+        elif prog.state == "behind":
             gap = prog.expected_by_now - prog.counted_total
             items.append(Attention(
                 "warning",
-                f"**{rec['credential']}** CPE is {gap:g} credits behind an even pace.",
-                PAGE_CPE, "Log CPE", prog.days_left,
+                f"**{rec['credential']}** {unit} is {gap:g} credits behind an even pace.",
+                PAGE_CPE, f"Log {unit}", prog.days_left,
             ))
         elif prog.state in ("grace", "lapsed"):
+            after = (f"{rules.grace_label} until {prog.grace_end:%d %b %Y}" if rules.grace_days
+                     else "there is no grace period")
             items.append(Attention(
                 "critical",
-                f"**{rec['credential']}** cycle ended {to_date(rec['end']):%d %b %Y} with {prog.remaining_total:g} CPE "
-                f"missing; grace period until {prog.grace_end:%d %b %Y}.",
-                PAGE_CPE, "Log CPE", 0,
+                f"**{rec['credential']}** cycle ended {to_date(rec['end']):%d %b %Y} with {prog.remaining_total:g} {unit} "
+                f"missing; {after}.",
+                PAGE_CPE, f"Log {unit}", 0,
             ))
+        if prog.annual_minimum and prog.state != "complete" and prog.year_earned < prog.annual_minimum:
+            year_end = date(today.year, 12, 31)
+            days = (year_end - today).days
+            if 0 <= days <= 90:
+                items.append(Attention(
+                    "warning",
+                    f"**{rec['credential']}**: {prog.year_earned:g} of {prog.annual_minimum:g} {unit} logged for "
+                    f"{today.year}; the yearly minimum is due by 31 Dec.",
+                    PAGE_CPE, f"Log {unit}", days,
+                ))
         due = to_date(rec.get("amf_due"))
         if not rec.get("amf_paid") and due:
             days = (due - today).days
             if days <= 90:
                 items.append(Attention(
                     "critical" if days <= 30 else "warning",
-                    f"Annual maintenance fee for **{rec['credential']}** "
+                    f"{rules.fee_label.capitalize()} for **{rec['credential']}** "
                     + (f"was due {due:%d %b %Y}." if days < 0 else f"due in {days} days ({due:%d %b %Y})."),
                     PAGE_SETTINGS, "Mark as paid", days,
                 ))
@@ -166,8 +187,9 @@ def agenda(
         add(c.get("expires"), "Expires", c["cert_id"], PAGE_CREDENTIALS)
     for r in cycles:
         if not r.get("amf_paid"):
-            add(r.get("amf_due"), "AMF due", f"{r['credential']} annual maintenance fee", PAGE_SETTINGS)
-        add(r.get("end"), "Cycle ends", f"{r['credential']} CPE cycle", PAGE_CPE)
+            add(r.get("amf_due"), "AMF due", f"{r['credential']} {profile_for(r.get('body')).fee_label}",
+                PAGE_SETTINGS)
+        add(r.get("end"), "Cycle ends", f"{r['credential']} {profile_for(r.get('body')).unit} cycle", PAGE_CPE)
 
     order = {"Expires": 0, "Cycle ends": 1, "Exam": 2, "AMF due": 3, "Due": 4, "Starts": 5}
     return sorted(events, key=lambda e: (e.when, order.get(e.kind, 9)))

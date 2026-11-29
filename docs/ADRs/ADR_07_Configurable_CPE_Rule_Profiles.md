@@ -33,4 +33,32 @@ FR-4 lists cycle and cap rules without naming the certifying body. The rules are
 
 ## Follow-ups
 - **Open:** confirm the placeholder values against the current ISC2 CPE handbook.
-- **Open:** choose the next body (ISACA?) and decide whether profiles should become database rows (phase 2).
+- **Decided (project owner, 2026-11-29):** the next certifying bodies after ISC2 are **ISACA** and **PMI**.
+- **Done (2026-11-29):** `ISACA_PROFILE` and `PMI_PROFILE` added. The model was extended in a backwards-compatible way, with no schema migration:
+  - **Requirement tier:**
+    - Requirements are looked up by tier, not only by membership. ISC2 tiers are its membership types.
+    - ISACA and PMI tiers follow the certification:
+      - ISACA core vs Advanced;
+      - PMI: PMP/PgMP/PfMP/PBA, the 30-PDU certifications, PMI-PMOCP, CAPM.
+    - Cycles keep `membership = member` for those bodies, so the DB CHECK constraint is unchanged.
+  - **Two buckets mapped onto groups A/B:**
+    - ISACA: ECO-aligned at least 90 of 120, other development at most 30.
+    - PMI: Education minimum, Giving Back maximum = total minus the Education minimum.
+  - **New optional fields:**
+    - unit (CPE/PDU);
+    - group labels;
+    - annual minimum per calendar year (ISACA 20, or 10 for Advanced);
+    - per-tier category caps (PMI "working as a practitioner" 8/4/2);
+    - rollover cap and rollover groups (PMI: final 12 months, at most 20/10/5);
+    - fee timing: PMI per cycle, ISACA due 31 Dec;
+    - no single-activity maximum.
+  - **Sources:**
+    - ISACA CPE Policy, 2026 edition: the 90/30 split, effective 1 January 2027.
+    - PMI CCR Handbook, last updated April 2026.
+  - **Not modelled:**
+    - ISACA's *annual* activity limits (mentoring 10 h, committees/contributions 20 h) are not tracked across a year; only a single claim is capped at 20.
+    - PMI Talent Triangle minimums (8 per area for PMP) are not tracked.
+    - Assumption: PMI-CP, PMI-CPMAI and PMI-PMOCP share the ACP practitioner cap of 4.
+    - Fee amounts (ISACA 45 USD, PMI 60 USD) are editable suggestions, not verified.
+  - **Not yet:** onboarding still offers ISC2 only. ISACA and PMI cycles are added under Settings → CPE cycles.
+- **Open:** decide whether profiles should become database rows (phase 2).

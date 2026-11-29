@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import fixtures
 from backend.db import make_engine, make_sessionmaker
 from backend.domain import workspace as ws
-from backend.models import CpeEntry, EvidenceFile, FxRate, PassedExam, Tenant, User
+from backend.models import CostCenter, CpeEntry, EvidenceFile, FxRate, PassedExam, Tenant, TenantDomain, User
 from backend.services.store import WorkspaceStore
 from backend.settings import get_settings, today
 
@@ -32,16 +32,44 @@ async def seed_fx(session: AsyncSession) -> None:
         ))
 
 
-async def get_or_create_user(session: AsyncSession, persona_id: str) -> tuple[User, Tenant, bool]:
-    user = await session.scalar(select(User).where(User.dev_login == persona_id))
-    if user is not None:
-        tenant = await session.get(Tenant, user.tenant_id)
-        return user, tenant, False
-    profile = fixtures.persona(persona_id)["profile"]
-    tenant = Tenant(slug=f"personal-{persona_id}", name=f"{persona_id.title()}'s workspace", kind="personal",
-                    base_currency=profile["base_currency"])
+async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Tenant:
+    """A demo corporate tenant with its cost centers and domain mappings (ADR-18)."""
+    tenant = await session.scalar(select(Tenant).where(Tenant.slug == slug))
+    if tenant is not None:
+        return tenant
+    data = fixtures.tenant(slug)
+    tenant = Tenant(slug=slug, name=data["name"], kind="corporate", base_currency=data["base_currency"])
     session.add(tenant)
     await session.flush()
+    for cc in data["cost_centers"]:
+        session.add(CostCenter(tenant_id=tenant.id, code=cc["code"], name=cc["name"],
+                               annual_budget=Decimal(str(cc["annual_budget"])), currency=cc["currency"]))
+    for d in data["domains"]:
+        session.add(TenantDomain(tenant_id=tenant.id, domain=d["domain"], issuer=d["issuer"]))
+    await session.flush()
+    return tenant
+
+
+async def get_or_create_user(session: AsyncSession, persona_id: str) -> tuple[User, Tenant, bool]:
+    user = await session.scalar(select(User).where(User.dev_login == persona_id))
+    profile = fixtures.persona(persona_id)["profile"]
+    if user is not None:
+        tenant = await session.get(Tenant, user.tenant_id)
+        if profile.get("tenant") and tenant.slug != profile["tenant"]:
+            # A demo user seeded before it belonged to a company: move it (its rows are reloaded by reset).
+            await WorkspaceStore(session, user, tenant, today()).wipe()
+            tenant = await get_or_create_corporate_tenant(session, profile["tenant"])
+            user.tenant_id = tenant.id
+            await session.flush()
+            return user, tenant, True
+        return user, tenant, False
+    if profile.get("tenant"):
+        tenant = await get_or_create_corporate_tenant(session, profile["tenant"])
+    else:
+        tenant = Tenant(slug=f"personal-{persona_id}", name=f"{persona_id.title()}'s workspace", kind="personal",
+                        base_currency=profile["base_currency"])
+        session.add(tenant)
+        await session.flush()
     user = User(tenant_id=tenant.id, dev_login=persona_id)
     session.add(user)
     await session.flush()
@@ -56,7 +84,14 @@ async def load_persona(session: AsyncSession, user: User, tenant: Tenant) -> Non
     p = data["profile"]
     user.display_name, user.headline = p["display_name"], p["headline"]
     user.bodies, user.onboarded = list(p["bodies"]), p["onboarded"]
-    tenant.base_currency = p["base_currency"]
+    if tenant.kind == "corporate":
+        # Team membership comes from the fixture; the tenant's own settings are left alone.
+        user.role = p.get("role", "learner")
+        code = p.get("cost_center")
+        user.cost_center_id = code and await session.scalar(
+            select(CostCenter.id).where(CostCenter.tenant_id == tenant.id, CostCenter.code == code))
+    else:
+        tenant.base_currency = p["base_currency"]
 
     activity_ids = {}
     for a in data["activities"]:

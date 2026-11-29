@@ -20,5 +20,17 @@ services:
       timeout: 3s
       retries: 20
 
+  # Phase 3 local sign-in: a mock OpenID provider (discovery, PKCE, interactive login form).
+  # Start it with `docker compose --profile oidc up -d`. Real IdPs (Entra ID, Google, Okta) are
+  # configured by issuer URL only; see README "Sign in with OIDC".
+  mock-idp:
+    profiles: ["oidc"]
+    image: ghcr.io/navikt/mock-oauth2-server:3.0.1
+    environment:
+      SERVER_PORT: "8080"
+      JSON_CONFIG: '{"interactiveLogin": true, "httpServer": "NettyWrapper"}'
+    ports:
+      - "127.0.0.1:8080:8080"   # loopback only
+
 volumes:
   pg_data: {}

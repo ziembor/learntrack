@@ -1,6 +1,7 @@
 """HTTP implementation of the Repository contract (LEARNTRACK_DATA=api).
 
-Talks to the FastAPI backend with the dev sign-in header. GET responses are
+Talks to the FastAPI backend as the signed-in user: an OIDC session id in X-Session-Id (ADR-16),
+or the dev sign-in header X-Dev-User when the API allows it. GET responses are
 memoised for the life of one instance (one Streamlit script run) and the memo is
 cleared on any write, so a page that reads the same list several times makes
 one request.
@@ -26,18 +27,38 @@ class ApiError(RuntimeError):
     pass
 
 
+class NotSignedIn(ApiError):
+    """The API answered 401: no session, or it has ended."""
+
+
+class Forbidden(ApiError, PermissionError):
+    """403: the signed-in user's role does not allow this."""
+
+
+class Rejected(ApiError, ValueError):
+    """422 with a message for the user (a duplicate code, the last Tenant Admin, ...)."""
+
+
 class ApiRepository:
-    def __init__(self, client: httpx.Client, persona_id: str, today: date) -> None:
+    def __init__(self, client: httpx.Client, persona_id: str, today: date, session_id: str | None = None) -> None:
         self._c = client
-        self.persona_id = persona_id
+        # session_id is None: dev sign-in. A string (even "", meaning no cookie yet): OIDC session mode.
+        self.session_id = session_id
+        self.auth_mode = "dev" if session_id is None else "oidc"
+        # Signed-in users are "me"; the id only names session-state keys and export files.
+        self.persona_id = persona_id if session_id is None else "me"
         self.today = today
         self._memo: dict[str, Any] = {}
 
     # ---- plumbing ---------------------------------------------------------------
     def _headers(self) -> dict[str, str]:
+        if self.auth_mode == "oidc":
+            return {"X-Session-Id": self.session_id} if self.session_id else {}
         return {"X-Dev-User": self.persona_id}
 
     def _check(self, r: httpx.Response) -> httpx.Response:
+        if r.status_code == 401:
+            raise NotSignedIn(r.json().get("detail", "Not signed in.") if r.content else "Not signed in.")
         if r.status_code == 404:
             raise KeyError(r.request.url.path)
         if r.status_code >= 400:
@@ -45,6 +66,10 @@ class ApiRepository:
                 detail = r.json().get("detail")
             except ValueError:
                 detail = r.text
+            if r.status_code == 403:
+                raise Forbidden(detail)
+            if r.status_code == 422 and isinstance(detail, str):
+                raise Rejected(detail)
             raise ApiError(f"{r.request.method} {r.request.url.path} → {r.status_code}: {detail}")
         return r
 
@@ -62,7 +87,7 @@ class ApiRepository:
 
     # ---- identity / profile -----------------------------------------------------
     def list_personas(self) -> list[Record]:
-        return self._get("/dev/personas")
+        return [] if self.auth_mode == "oidc" else self._get("/dev/personas")
 
     def get_profile(self) -> Record:
         return self._get("/me")
@@ -180,8 +205,94 @@ class ApiRepository:
     def spend_summary(self, year: int | None = None) -> list[Record]:
         return self._get("/summary/spend", year=year)
 
+    # ---- background work / notifications ------------------------------------------
+    def refresh_fx(self) -> Record:
+        return self._send("POST", "/fx/refresh").json()
+
+    def last_fx_sync(self) -> Record | None:
+        return self._get("/fx/last-sync")
+
+    def get_job(self, job_id: str) -> Record:
+        r = self._check(self._c.get(f"{API}/jobs/{job_id}", headers=self._headers()))
+        return r.json()  # never memoised: callers poll it
+
+    def list_notifications(self, unread_only: bool = False) -> list[Record]:
+        return self._get("/notifications", unread=unread_only or None)
+
+    def mark_notifications_read(self, ids: list[str] | None = None) -> int:
+        return self._send("POST", "/notifications/read", json={"ids": ids}).json()["updated"]
+
     def fx_info(self) -> Record:
         return self._get("/fx")
 
     def export_json(self) -> str:
         return json.dumps(self._get("/export"), indent=2)
+
+    # ---- team / organisation admin / platform (ADR-18) ----------------------------------
+    def team_members(self) -> list[Record]:
+        return self._get("/team/members")
+
+    def team_skill_matrix(self, cost_center_id: str | None = None) -> Record:
+        return self._get("/team/skills", cost_center_id=cost_center_id)
+
+    def team_budget(self, year: int | None = None) -> list[Record]:
+        return self._get("/team/budget", year=year)
+
+    def member_audit_bundle(self, member_id: str, credential: str) -> Record:
+        r = self._c.get(f"{API}/team/members/{member_id}/audit", params={"credential": credential},
+                        headers=self._headers())
+        return self._check(r).json()  # never memoised: each export is logged
+
+    def member_evidence_payload(self, member_id: str, evidence_id: str) -> bytes | None:
+        r = self._c.get(f"{API}/team/members/{member_id}/evidence/{evidence_id}/content", headers=self._headers())
+        if r.status_code == 404:
+            return None
+        return self._check(r).content
+
+    def list_cost_centers(self) -> list[Record]:
+        return self._get("/admin/cost-centers")
+
+    def update_member(self, member_id: str, role: str | None = None, cost_center_id: str | None = None,
+                      clear_cost_center: bool = False) -> Record:
+        body: Record = {"clear_cost_center": clear_cost_center}
+        if role is not None:
+            body["role"] = role
+        if cost_center_id is not None:
+            body["cost_center_id"] = cost_center_id
+        return self._send("PATCH", f"/admin/members/{member_id}", json=body).json()
+
+    def save_cost_center(self, cost_center: Record) -> Record:
+        return self._send("POST", "/admin/cost-centers", json=cost_center).json()
+
+    def delete_cost_center(self, cost_center_id: str) -> None:
+        self._send("DELETE", f"/admin/cost-centers/{cost_center_id}")
+
+    def list_domains(self) -> list[Record]:
+        return self._get("/admin/domains")
+
+    def add_domain(self, domain: str, issuer: str) -> Record:
+        return self._send("POST", "/admin/domains", json={"domain": domain, "issuer": issuer}).json()
+
+    def delete_domain(self, domain_id: str) -> None:
+        self._send("DELETE", f"/admin/domains/{domain_id}")
+
+    def list_invites(self) -> list[Record]:
+        return self._get("/admin/invites")
+
+    def add_invite(self, email: str, role: str) -> Record:
+        return self._send("POST", "/admin/invites", json={"email": email, "role": role}).json()
+
+    def delete_invite(self, invite_id: str) -> None:
+        self._send("DELETE", f"/admin/invites/{invite_id}")
+
+    def set_tenant_currency(self, currency: str) -> Record:
+        return self._send("PUT", "/admin/currency", json={"base_currency": currency}).json()
+
+    def list_audit_events(self, limit: int = 200) -> list[Record]:
+        return self._get("/admin/audit-events", limit=limit)
+
+    def list_tenants(self) -> list[Record]:
+        return self._get("/platform/tenants")
+
+    def create_tenant(self, tenant: Record) -> Record:
+        return self._send("POST", "/platform/tenants", json=tenant).json()

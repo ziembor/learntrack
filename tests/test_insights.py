@@ -36,7 +36,7 @@ def test_overdue_open_item_and_amf():
     acts = [{"id": "1", "code": "X-1", "title": "X", "status": "it-happens-now", "end_date": "2026-05-01"},
             {"id": "2", "code": "Y-1", "title": "Y", "status": "postponed", "end_date": "2026-05-01"}]
     cycles = [({"credential": "CISSP", "amf_due": "2026-06-20", "amf_paid": False, "end": "2028-01-01"},
-               type("P", (), {"state": "on-track"})(), 0)]
+               type("P", (), {"state": "on-track", "missed_years": 0, "annual_minimum": 0, "year_earned": 0})(), 0)]
     items = attention_items(today, acts, [], cycles, [], set())
     texts = [i.text for i in items]
     assert any("X-1" in t and "still" in t for t in texts)

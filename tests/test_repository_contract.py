@@ -162,6 +162,29 @@ def test_onboarding_flow_and_reset(repo_factory):
     assert repo_factory("sam").get_profile()["onboarded"] is False
 
 
+def test_pmi_and_isaca_cycles(repo_factory):
+    from datetime import date
+
+    from app_ui.data.settings_view import new_cycle
+
+    sam = repo_factory("sam")
+    sam.update_profile(bodies=["PMI", "ISACA"])
+    sam.add_cycle(new_cycle("PMI", "CAPM", "member", date(2026, 1, 1))[0])
+    sam.add_cycle(new_cycle("ISACA", "CISA", "member", date(2026, 1, 1))[0])
+    assert set(sam.get_profile()["bodies"]) == {"PMI", "ISACA"}
+    progress = {rec["credential"]: (rec, p) for rec, p, _ in sam.cycle_summary()}
+    rec, capm = progress["CAPM"]
+    assert rec["body"] == "PMI" and capm.required_total == 15 and capm.required_group_a == 9
+    assert rec["amf_due"][:10] == rec["end"][:10]  # PMI renews once, at the end of the cycle
+    _, cisa = progress["CISA"]
+    assert cisa.required_total == 120 and cisa.annual_minimum == 20
+    assert progress["CISA"][0]["amf_due"][:10] == "2026-12-31"  # ISACA bills by 31 December
+    practitioner = {"title": "Led a project", "category": "work-project", "group": "B", "credits": 3,
+                    "activity_date": "2026-05-01", "credential": "CAPM", "summary": "Delivery lead"}
+    assert any("2 PDU" in e for e in sam.validate_cpe(practitioner).errors)
+    sam.reset()
+
+
 def test_export(repo):
     import json
 
@@ -213,3 +236,47 @@ def test_remove_one_evidence_file(repo):
     assert repo.get_evidence_payload(b["id"]) == b"%PDF-1.4 b"
     with pytest.raises(KeyError):
         repo.delete_evidence(a["id"])
+
+
+# ---- organisation features (ADR-18) ----------------------------------------------------------------
+def test_team_views_need_a_manager_in_an_organisation(repo_factory):
+    with pytest.raises(KeyError):
+        repo_factory("alex").team_members()  # personal workspace
+    with pytest.raises(PermissionError):
+        repo_factory("kim").team_skill_matrix()
+    riley = repo_factory("riley")
+    profile = riley.get_profile()
+    assert (profile["role"], profile["tenant_kind"], profile["tenant_name"]) == ("manager", "corporate",
+                                                                                 "Kestrel Labs")
+    people = {m["display_name"]: m for m in riley.team_members()}
+    assert {"Morgan Reyes", "Riley Chen", "Kim Novak", "Lee Okafor"} <= set(people)
+    matrix = riley.team_skill_matrix()
+    assert "Security" in matrix["areas"]
+    budget = {b["code"]: b for b in riley.team_budget(2026)}
+    assert budget["SEC"]["budget"] == 9000.0 and budget["SEC"]["currency"] == "EUR"
+    bundle = riley.member_audit_bundle(people["Morgan Reyes"]["id"], "CISSP")
+    assert bundle["cycle"]["credential"] == "CISSP" and len(bundle["entries"]) == 2
+    with pytest.raises(KeyError):
+        riley.member_audit_bundle(people["Morgan Reyes"]["id"], "NOPE")
+    with pytest.raises(PermissionError):
+        riley.add_invite("x@kestrel.example", "learner")
+
+
+def test_tenant_admin_manages_members_and_logs_it(repo_factory):
+    morgan = repo_factory("morgan")
+    people = {m["display_name"]: m for m in morgan.team_members()}
+    with pytest.raises(ValueError, match="Tenant Admin"):
+        morgan.update_member(people["Morgan Reyes"]["id"], role="manager")
+    lee = people["Lee Okafor"]
+    sec = next(c for c in morgan.list_cost_centers() if c["code"] == "SEC")
+    assert morgan.update_member(lee["id"], cost_center_id=sec["id"])["cost_center"] == "SEC"
+    assert morgan.update_member(lee["id"], clear_cost_center=True)["cost_center"] is None
+    cloud = next(c for c in morgan.list_cost_centers() if c["code"] == "CLOUD")
+    morgan.update_member(lee["id"], cost_center_id=cloud["id"])
+    assert morgan.list_audit_events()[0]["action"] == "member.update"
+    with pytest.raises(ValueError):
+        morgan.save_cost_center({"code": "SEC", "name": "Dup", "annual_budget": 1, "currency": "EUR"})
+    with pytest.raises(PermissionError):
+        repo_factory("kim").update_profile(base_currency="USD")
+    with pytest.raises(PermissionError):
+        morgan.list_tenants()  # not a Platform Admin
