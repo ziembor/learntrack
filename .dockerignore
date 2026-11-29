@@ -1,0 +1,15 @@
+# Build context for deploy/app.Dockerfile: only what the image needs (ADR-19).
+.git
+.gitignore
+.claude
+.venv
+.pytest_cache
+.streamlit
+**/__pycache__
+**/*.pyc
+.env
+**/.env
+deploy/secrets
+docs
+req
+tests

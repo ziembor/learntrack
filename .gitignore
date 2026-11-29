@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Container stack secrets (deploy/init-env.ps1)
+deploy/secrets/

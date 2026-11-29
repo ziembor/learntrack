@@ -18,6 +18,12 @@ class Settings(BaseSettings):
                                       populate_by_name=True)
 
     database_url: str = "postgresql+asyncpg://learntrack:learntrack@127.0.0.1:5432/learntrack"
+    # ---- container stack (phase 6, ADR-19) ------------------------------------------------
+    # True when database_url points at pgbouncer in transaction mode (turns off asyncpg statement caching).
+    db_pooler: bool = False
+    # Direct libpq DSN to PostgreSQL for what a transaction pooler can't carry: the worker's LISTEN
+    # and the maintenance job's REPACK / VACUUM. Defaults to database_url without the +asyncpg driver.
+    direct_database_url: str | None = None
     max_upload_bytes: int = 15 * 1024 * 1024
 
     # Dev-only sign-in: the caller names a seeded demo user in the X-Dev-User header.
@@ -55,6 +61,8 @@ class Settings(BaseSettings):
     @property
     def raw_database_url(self) -> str:
         """The same database as a plain libpq/asyncpg DSN (for LISTEN and autocommit maintenance)."""
+        if self.direct_database_url:
+            return self.direct_database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
     @property

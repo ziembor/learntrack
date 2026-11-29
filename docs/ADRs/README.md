@@ -30,6 +30,7 @@ This folder records every architectural and direction-setting decision for Learn
 | [ADR-16](ADR_16_Phase_3_OIDC_Sign_In.md) | Phase 3 sign-in: OIDC with PKCE in the API, encrypted server-side sessions | Accepted (slice A; RLS open) | 2026-11-29 | Security | Replaces the X-Dev-User sign-in outside local dev; follows ADR-15 |
 | [ADR-17](ADR_17_Phase_4_PostgreSQL_Job_Queue.md) | Phase 4: PostgreSQL job queue, worker and scheduler (FX sync, expiry alerts, maintenance) | Accepted (slice A; MS Learn and PDF catalog open) | 2026-11-29 | Architecture | Records ADR-13 PG19 checks: ON CONFLICT DO SELECT and REPACK (CONCURRENTLY) verified, with limits |
 | [ADR-18](ADR_18_Phase_5_Corporate_Tenants_And_Roles.md) | Phase 5: corporate tenants, four roles, team views and an append-only audit log | Accepted (app-level isolation; RLS still open) | 2026-11-29 | Security / Scope | Lifts ADR-04 deferral of FR-1 corporate roles; extends ADR-16 first sign-in |
+| [ADR-19](ADR_19_Phase_6_Container_Stack_And_Operations.md) | Phase 6: nine-container stack, least-privilege roles, pgbouncer and encrypted incremental backups | Accepted (WAL streaming and real TLS open) | 2026-11-29 | Operations | Closes ADR-13 PG19 checks (lz4, io_method, virtual generated columns, plan advice) |
 
 ## Open questions (not yet decided)
 

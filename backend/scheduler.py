@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from backend.db import make_engine, make_sessionmaker
+from backend.db import engine_for, make_sessionmaker
 from backend.jobs import queue
 from backend.settings import Settings, get_settings
 
@@ -57,7 +57,7 @@ async def tick(sessionmaker, now: datetime, tz: ZoneInfo) -> list[str]:
 
 async def main(settings: Settings, once: bool) -> None:
     tz = ZoneInfo(settings.scheduler_timezone)
-    engine = make_engine(settings.database_url)
+    engine = engine_for(settings)
     sessionmaker = make_sessionmaker(engine)
     log.info("Scheduler running (%s, tick %d s)", tz.key, TICK_SECONDS)
     try:

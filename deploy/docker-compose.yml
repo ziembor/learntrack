@@ -1,0 +1,210 @@
+# LearnTrack container stack (phase 6, ADR-19): the nine containers of req §3/§5.
+#
+#   pwsh deploy/init-env.ps1                       # once: secrets into deploy/.env and deploy/secrets/
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#   open https://localhost:8443                    # self-signed certificate until a real one is mounted
+#
+# Separate from the repository's dev docker-compose.yml (tests and `uv run` use that one): its own
+# project name, volumes and networks. Only Traefik is published, and only on loopback.
+name: learntrack-stack
+
+x-hardened: &hardened
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+x-app: &app
+  <<: *hardened
+  image: learntrack-app:local
+  build:
+    context: ..
+    dockerfile: deploy/app.Dockerfile
+
+x-app-db: &app-db
+  # app_user through pgbouncer (transaction mode): data access only, no DDL (backend/ops/grants.sql).
+  LEARNTRACK_DATABASE_URL: "postgresql+asyncpg://app_user:${APP_DB_PASSWORD:?run deploy/init-env.ps1}@pgbouncer:6432/learntrack"
+  LEARNTRACK_DB_POOLER: "true"
+  LEARNTRACK_SCHEDULER_TIMEZONE: "${LEARNTRACK_SCHEDULER_TIMEZONE:-Europe/Berlin}"
+
+services:
+  # 1. TLS 1.3, security headers, rate limits; /api and /auth -> backend-api, the rest -> streamlit-ui.
+  reverse-proxy:
+    <<: *hardened
+    image: traefik:v3.3
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    ports:
+      - "127.0.0.1:${HTTPS_PORT:-8443}:8443"
+      - "127.0.0.1:${HTTP_PORT:-8081}:8000"     # redirects to HTTPS
+    networks: [public, frontend_net]
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      streamlit-ui: { condition: service_healthy }
+      backend-api: { condition: service_healthy }
+
+  # 2. Presentation only: no database credentials.
+  streamlit-ui:
+    <<: *app
+    command: ["streamlit", "run", "app_ui/main.py", "--server.address=0.0.0.0", "--server.port=8501",
+              "--server.headless=true", "--server.fileWatcherType=none", "--browser.gatherUsageStats=false"]
+    environment:
+      LEARNTRACK_DATA: api
+      LEARNTRACK_API_URL: "http://backend-api:8000"
+    networks: [frontend_net]
+    healthcheck:
+      test: ["CMD", "python", "-m", "backend.ops.healthcheck", "http://127.0.0.1:8501/_stcore/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      backend-api: { condition: service_healthy }
+
+  # 3. FastAPI: sign-in, RBAC, CPE rules, evidence vault.
+  backend-api:
+    <<: *app
+    command: ["uvicorn", "backend.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *app-db
+      LEARNTRACK_PUBLIC_API_URL: "${PUBLIC_URL:-https://localhost:8443}"
+      LEARNTRACK_UI_URL: "${PUBLIC_URL:-https://localhost:8443}"
+      LEARNTRACK_COOKIE_SECURE: "true"
+      # Fail closed (ADR-19): the X-Dev-User demo sign-in is off unless explicitly turned on.
+      LEARNTRACK_DEV_LOGIN: "${LEARNTRACK_DEV_LOGIN:-false}"
+      LEARNTRACK_PLATFORM_ADMINS: "${LEARNTRACK_PLATFORM_ADMINS:-}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      SESSION_ENCRYPTION_KEY: "${SESSION_ENCRYPTION_KEY:?run deploy/init-env.ps1}"
+    networks: [frontend_net, backend_net, egress_net]   # egress: the OIDC provider
+    healthcheck:
+      test: ["CMD", "python", "-m", "backend.ops.healthcheck", "http://127.0.0.1:8000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      db-migrator: { condition: service_completed_successfully }
+      pgbouncer: { condition: service_healthy }
+
+  # 4. Background jobs. LISTEN and REPACK/VACUUM need a direct connection; everything else is pooled.
+  worker-sync:
+    <<: *app
+    command: ["python", "-m", "backend.worker"]
+    environment:
+      <<: *app-db
+      LEARNTRACK_DIRECT_DATABASE_URL: "postgresql://app_user:${APP_DB_PASSWORD}@postgres-db:5432/learntrack"
+    networks: [backend_net, egress_net]                 # egress: ECB rates
+    depends_on:
+      db-migrator: { condition: service_completed_successfully }
+      pgbouncer: { condition: service_healthy }
+
+  # 5. Queues the periodic jobs (FX, expiry alerts, weekly maintenance).
+  scheduler:
+    <<: *app
+    command: ["python", "-m", "backend.scheduler"]
+    environment:
+      <<: *app-db
+    networks: [backend_net]
+    depends_on:
+      db-migrator: { condition: service_completed_successfully }
+      pgbouncer: { condition: service_healthy }
+
+  # 6. Runs once: migrations, grants, optional demo data. The only container with the owner password.
+  db-migrator:
+    <<: *app
+    restart: "no"
+    command: ["python", "-m", "backend.ops.migrate"]
+    environment:
+      LEARNTRACK_DATABASE_URL: "postgresql+asyncpg://migrator_admin:${MIGRATOR_DB_PASSWORD:?run deploy/init-env.ps1}@postgres-db:5432/learntrack"
+      LEARNTRACK_SEED_DEMO: "${LEARNTRACK_SEED_DEMO:-false}"
+    networks: [backend_net]
+    depends_on:
+      postgres-db: { condition: service_healthy }
+
+  # 7. Transaction pooling for API, worker and scheduler.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.24.1-p1
+    read_only: true
+    tmpfs: ["/etc/pgbouncer:uid=70,gid=70", "/tmp"]     # the image writes its config at start
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgres://app_user:${APP_DB_PASSWORD}@postgres-db:5432/learntrack"
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      LISTEN_PORT: "6432"
+      MAX_CLIENT_CONN: "500"
+      DEFAULT_POOL_SIZE: "30"
+      MAX_PREPARED_STATEMENTS: "200"       # protocol-level prepared statements (asyncpg)
+      IGNORE_STARTUP_PARAMETERS: "extra_float_digits"
+    networks: [backend_net]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "6432"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      postgres-db: { condition: service_healthy }
+
+  # 8. PostgreSQL 19: the only store. Not published to the host.
+  postgres-db:
+    image: postgres:19.0-alpine
+    command: ["postgres", "-c", "wal_level=replica", "-c", "summarize_wal=on",
+              "-c", "password_encryption=scram-sha-256"]
+    environment:
+      POSTGRES_DB: learntrack
+      POSTGRES_USER: migrator_admin
+      POSTGRES_PASSWORD: "${MIGRATOR_DB_PASSWORD}"
+      POSTGRES_INITDB_ARGS: "--data-checksums --auth-host=scram-sha-256"
+      APP_DB_PASSWORD: "${APP_DB_PASSWORD}"           # read by initdb/10-roles.sh on first start
+      BACKUP_DB_PASSWORD: "${BACKUP_DB_PASSWORD:?run deploy/init-env.ps1}"
+    read_only: true
+    tmpfs: ["/var/run/postgresql", "/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    volumes:
+      - pg_data:/var/lib/postgresql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    networks: [backend_net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U migrator_admin -d learntrack"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 9. Encrypted full + incremental backups (needs summarize_wal=on above).
+  db-backup:
+    <<: *hardened
+    image: learntrack-backup:local
+    build: ./backup
+    environment:
+      PGHOST: postgres-db
+      PGUSER: backup_replicator
+      PGPASSWORD: "${BACKUP_DB_PASSWORD}"
+      BACKUP_AGE_RECIPIENT: "${BACKUP_AGE_RECIPIENT:?run deploy/init-env.ps1}"
+      BACKUP_INTERVAL_SECONDS: "${BACKUP_INTERVAL_SECONDS:-86400}"
+      BACKUP_FULL_EVERY: "${BACKUP_FULL_EVERY:-7}"
+      BACKUP_KEEP_CHAINS: "${BACKUP_KEEP_CHAINS:-2}"
+    volumes:
+      - pg_backups:/backups
+    networks: [backend_net]
+    depends_on:
+      postgres-db: { condition: service_healthy }
+
+networks:
+  public: {}                  # Traefik's published ports only
+  frontend_net: { internal: true }
+  backend_net: { internal: true }
+  egress_net: {}              # outbound internet: OIDC provider, ECB
+
+volumes:
+  pg_data: {}
+  pg_backups: {}

@@ -29,7 +29,7 @@ from backend.auth.oidc import OidcClient
 from backend.api.team_routes import add_team_routes
 from backend.auth.routes import add_auth_routes
 from backend.auth.sessions import resolve_session
-from backend.db import make_engine, make_sessionmaker
+from backend.db import engine_for, make_sessionmaker
 from backend.domain import workspace as ws
 from backend.models import Tenant, User
 from backend.seed import load_persona
@@ -59,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = make_engine(settings.database_url)
+        engine = engine_for(settings)
         app.state.sessionmaker = make_sessionmaker(engine)
         async with httpx.AsyncClient(timeout=10.0) as http:
             app.state.oidc = OidcClient(

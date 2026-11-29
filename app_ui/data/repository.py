@@ -144,7 +144,8 @@ def get_repo() -> Repository:
         import httpx
 
         try:
-            oidc = auth_config()["oidc"]
+            cfg = auth_config()
+            oidc = cfg["oidc"]
         except httpx.HTTPError:
             st.error(f"LearnTrack can't reach its API at {_api_client().base_url}. Start it (see README) and "
                      "reload this page.", icon=":material/cloud_off:")
@@ -153,6 +154,12 @@ def get_repo() -> Repository:
             # The browser sent the API's HttpOnly cookie with this page load; pass it on server-to-server.
             sid = st.context.cookies.get(SESSION_COOKIE)
             return ApiRepository(_api_client(), persona, today(), session_id=sid or "")
+        if not cfg.get("dev_login"):
+            # A fresh container stack (ADR-19): no OIDC yet, and the demo sign-in is off by default.
+            st.error("Sign-in isn't configured yet. Set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and "
+                     "`OIDC_CLIENT_SECRET` for the API (in the container stack: `deploy/.env`), then restart it.",
+                     icon=":material/lock:")
+            st.stop()
         return ApiRepository(_api_client(), persona, today())
     if mode != "mock":
         raise ValueError(f"LEARNTRACK_DATA must be 'mock' or 'api', not {mode!r}")

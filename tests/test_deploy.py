@@ -1,0 +1,101 @@
+"""Phase 6 (ADR-19): container stack hardening and pgbouncer-safe database settings."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from backend.db import make_engine
+from backend.settings import Settings
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_direct_url_is_used_for_listen_and_maintenance():
+    s = Settings(_env_file=None, database_url="postgresql+asyncpg://u:p@pgbouncer:6432/lt")
+    assert s.raw_database_url == "postgresql://u:p@pgbouncer:6432/lt"
+    s = Settings(_env_file=None, database_url="postgresql+asyncpg://u:p@pgbouncer:6432/lt",
+                 direct_database_url="postgresql://u:p@postgres-db:5432/lt")
+    assert s.raw_database_url == "postgresql://u:p@postgres-db:5432/lt"
+
+
+def test_pooler_engine_disables_statement_caching():
+    engine = make_engine("postgresql+asyncpg://u:p@pgbouncer:6432/lt", pooler=True)
+    assert engine.url.query.get("prepared_statement_cache_size") == "0"
+    plain = make_engine("postgresql+asyncpg://u:p@127.0.0.1:5432/lt")
+    assert "prepared_statement_cache_size" not in plain.url.query
+
+
+def test_grants_keep_the_audit_log_append_only_and_allow_maintenance():
+    sql = (ROOT / "backend/ops/grants.sql").read_text(encoding="utf-8")
+    assert "REVOKE UPDATE, DELETE, TRUNCATE ON audit_events FROM app_user" in sql
+    assert "GRANT MAINTAIN ON background_jobs, notifications, auth_sessions, auth_pending_logins" in sql
+    from backend.jobs.handlers import REPACK_TABLES, VACUUM_TABLES
+
+    for table in (*REPACK_TABLES, *VACUUM_TABLES):  # every table the maintenance job touches
+        assert table in sql.split("GRANT MAINTAIN ON", 1)[1]
+
+
+@pytest.fixture(scope="module")
+def stack():
+    if not shutil.which("docker"):
+        pytest.skip("docker not installed")
+    env = {"MIGRATOR_DB_PASSWORD": "x", "APP_DB_PASSWORD": "x", "BACKUP_DB_PASSWORD": "x",
+           "SESSION_ENCRYPTION_KEY": "x", "BACKUP_AGE_RECIPIENT": "age1x"}
+    import os
+
+    r = subprocess.run(["docker", "compose", "-f", "deploy/docker-compose.yml", "--env-file", os.devnull,
+                        "config", "--format", "json"], cwd=ROOT, capture_output=True, text=True,
+                       env={**os.environ, **env}, timeout=60)
+    if r.returncode != 0:
+        pytest.skip(f"docker compose config failed: {r.stderr[:200]}")
+    return json.loads(r.stdout)["services"]
+
+
+def test_stack_has_the_nine_containers(stack):
+    assert set(stack) == {"reverse-proxy", "streamlit-ui", "backend-api", "worker-sync", "scheduler",
+                          "db-migrator", "pgbouncer", "postgres-db", "db-backup"}
+
+
+def test_every_container_is_read_only_and_only_traefik_is_published(stack):
+    for name, svc in stack.items():
+        assert svc.get("read_only") is True, name
+        if name not in ("pgbouncer", "postgres-db"):  # those two drop to their image's own non-root user
+            assert svc.get("user") == "10001:10001", name
+        if name != "reverse-proxy":
+            assert not svc.get("ports"), name
+    assert all(p.get("host_ip") == "127.0.0.1" for p in stack["reverse-proxy"]["ports"])
+
+
+def test_network_scopes(stack):
+    nets = {name: set(svc["networks"]) for name, svc in stack.items()}
+    assert nets["streamlit-ui"] == {"frontend_net"}  # no database, no internet
+    assert "backend_net" not in nets["reverse-proxy"]
+    assert "egress_net" not in nets["scheduler"] and "egress_net" not in nets["postgres-db"]
+    ui_env = stack["streamlit-ui"].get("environment") or {}
+    assert not any("DATABASE" in k for k in ui_env)
+
+
+def test_app_uses_pgbouncer_and_dev_login_fails_closed(stack):
+    api = stack["backend-api"]["environment"]
+    assert "@pgbouncer:6432/" in api["LEARNTRACK_DATABASE_URL"] and api["LEARNTRACK_DB_POOLER"] == "true"
+    assert "app_user" in api["LEARNTRACK_DATABASE_URL"]
+    assert api["LEARNTRACK_DEV_LOGIN"] == "false"
+    assert "@postgres-db:5432/" in stack["worker-sync"]["environment"]["LEARNTRACK_DIRECT_DATABASE_URL"]
+    assert "migrator_admin" in stack["db-migrator"]["environment"]["LEARNTRACK_DATABASE_URL"]
+
+
+def test_ui_explains_when_no_sign_in_is_configured(monkeypatch):
+    """Fresh stack defaults: no OIDC and the demo sign-in off. A message, not a 401 traceback."""
+    from streamlit.testing.v1 import AppTest
+
+    import app_ui.data.repository as repository
+
+    monkeypatch.setenv("LEARNTRACK_DATA", "api")
+    monkeypatch.setattr(repository, "auth_config", lambda: {"oidc": False, "dev_login": False})
+    at = AppTest.from_file("../app_ui/main.py", default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    assert any("Sign-in isn't configured" in e.value for e in at.error)
