@@ -11,7 +11,7 @@ import pytest
 
 from backend.auth import LOGIN_COOKIE, SESSION_COOKIE
 from backend.auth.crypto import EncryptionKeyError, TokenCipher, digest, pkce_challenge, pkce_pair
-from backend.auth.oidc import OidcClient, OidcError
+from backend.auth.oidc import OidcClient, OidcError, identity_from_claims
 from backend.auth.routes import safe_return_to
 from backend.settings import Settings
 from tests.conftest import TEST_DB_URL

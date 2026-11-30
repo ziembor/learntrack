@@ -34,10 +34,19 @@ async def seed_fx(session: AsyncSession) -> None:
 
 async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Tenant:
     """A demo corporate tenant with its cost centers and domain mappings (ADR-18)."""
+    data = fixtures.tenant(slug)
+    # The demo domains join through whichever provider this deployment uses (the fixture names the
+    # dev mock provider; the container stack's mock lives at another URL). Domain joins check the issuer.
+    issuer = get_settings().oidc_issuer_url
     tenant = await session.scalar(select(Tenant).where(Tenant.slug == slug))
     if tenant is not None:
+        if issuer:
+            for d in data["domains"]:
+                row = await session.scalar(select(TenantDomain).where(
+                    TenantDomain.tenant_id == tenant.id, TenantDomain.domain == d["domain"]))
+                if row is not None:
+                    row.issuer = issuer
         return tenant
-    data = fixtures.tenant(slug)
     tenant = Tenant(slug=slug, name=data["name"], kind="corporate", base_currency=data["base_currency"])
     session.add(tenant)
     await session.flush()
@@ -45,7 +54,7 @@ async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Te
         session.add(CostCenter(tenant_id=tenant.id, code=cc["code"], name=cc["name"],
                                annual_budget=Decimal(str(cc["annual_budget"])), currency=cc["currency"]))
     for d in data["domains"]:
-        session.add(TenantDomain(tenant_id=tenant.id, domain=d["domain"], issuer=d["issuer"]))
+        session.add(TenantDomain(tenant_id=tenant.id, domain=d["domain"], issuer=issuer or d["issuer"]))
     await session.flush()
     return tenant
 
@@ -126,6 +135,8 @@ async def load_persona(session: AsyncSession, user: User, tenant: Tenant) -> Non
 
 async def seed(session: AsyncSession, reset: bool = False) -> list[str]:
     await seed_fx(session)
+    for slug in fixtures.tenant_slugs():
+        await get_or_create_corporate_tenant(session, slug)   # also re-pins demo domains to the issuer
     created = []
     for pid in fixtures.persona_ids():
         user, tenant, is_new = await get_or_create_user(session, pid)

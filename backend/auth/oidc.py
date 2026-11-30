@@ -117,10 +117,27 @@ class OidcClient:
         aud = claims["aud"]
         if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != self.client_id:
             raise OidcError("The ID token was issued to another client (azp).")
-        return Identity(
-            issuer=self.issuer,
-            subject=str(claims["sub"]),
-            email=claims.get("email") or claims.get("preferred_username"),
-            name=claims.get("name"),
-            email_verified=claims.get("email_verified") is True and bool(claims.get("email")),
-        )
+        return identity_from_claims(self.issuer, claims)
+
+
+def _is_true(value: Any) -> bool:
+    return value is True or (isinstance(value, str) and value.lower() == "true")
+
+
+def identity_from_claims(issuer: str, claims: dict[str, Any]) -> Identity:
+    """Map validated ID-token claims to an Identity.
+
+    The email counts as verified only when the `email` claim itself is present (never `preferred_username`,
+    which Entra fills with the UPN) and the provider vouches for it with either:
+      - `email_verified: true` (the OpenID Connect standard: Google, Okta, the mock provider), or
+      - `xms_edov: true`, Microsoft Entra's optional claim "email domain owner verified": the email's domain
+        is verified by the tenant the account lives in. Entra never sends `email_verified`.
+    """
+    email = claims.get("email")
+    return Identity(
+        issuer=issuer,
+        subject=str(claims["sub"]),
+        email=email or claims.get("preferred_username"),
+        name=claims.get("name"),
+        email_verified=bool(email) and (_is_true(claims.get("email_verified")) or _is_true(claims.get("xms_edov"))),
+    )

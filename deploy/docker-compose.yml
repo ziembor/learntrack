@@ -124,6 +124,7 @@ services:
     environment:
       LEARNTRACK_DATABASE_URL: "postgresql+asyncpg://migrator_admin:${MIGRATOR_DB_PASSWORD:?run deploy/init-env.ps1}@postgres-db:5432/learntrack"
       LEARNTRACK_SEED_DEMO: "${LEARNTRACK_SEED_DEMO:-false}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"   # the demo email domain is pinned to this issuer
     networks: [backend_net]
     depends_on:
       postgres-db: { condition: service_healthy }
@@ -179,6 +180,23 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # Optional, local demo only: a mock OpenID provider (COMPOSE_PROFILES=oidc in deploy/.env).
+  # One URL must work for the browser and for backend-api, or the token issuer won't match:
+  # http://oidc.localhost:8090. Browsers send *.localhost to loopback (the published port); inside
+  # Docker the network alias below sends the same name to this container.
+  mock-oidc:
+    <<: *hardened
+    profiles: ["oidc"]
+    image: ghcr.io/navikt/mock-oauth2-server:3.0.1
+    environment:
+      SERVER_PORT: "8090"
+      JSON_CONFIG: '{"interactiveLogin": true, "httpServer": "NettyWrapper"}'
+    ports:
+      - "127.0.0.1:8090:8090"   # same port both sides: the issuer URL must be identical
+    networks:
+      egress_net:
+        aliases: [oidc.localhost]
 
   # 9. Encrypted full + incremental backups (needs summarize_wal=on above).
   db-backup:

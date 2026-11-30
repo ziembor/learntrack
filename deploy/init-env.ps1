@@ -39,6 +39,10 @@ PUBLIC_URL=https://localhost:8443
 
 # Sign-in. Set OIDC_* for real use. LEARNTRACK_DEV_LOGIN=true is for a local demo only:
 # anyone who can reach the port can then act as any demo user.
+# Local mock provider instead (README "Run the full container stack", step 2):
+#   COMPOSE_PROFILES=oidc
+#   OIDC_ISSUER_URL=http://oidc.localhost:8090/learntrack
+#   OIDC_CLIENT_ID=learntrack-local
 OIDC_ISSUER_URL=
 OIDC_CLIENT_ID=
 OIDC_CLIENT_SECRET=

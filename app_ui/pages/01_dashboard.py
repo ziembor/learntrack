@@ -262,7 +262,8 @@ else:
         order = agg.groupby("funding_source")["amount_base"].sum().sort_values().index.tolist()
         fig = go.Figure()
         for kind, color in (("Committed", BLUE), ("Planned", BLUE_LIGHT)):
-            sub = agg[agg["kind"] == kind].set_index("funding_source").reindex(order).fillna(0).reset_index()
+            sub = (agg[agg["kind"] == kind].set_index("funding_source")["amount_base"]
+                   .reindex(order, fill_value=0).reset_index())
             if sub["amount_base"].sum() == 0:
                 continue
             fig.add_trace(go.Bar(

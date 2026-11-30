@@ -38,20 +38,37 @@ def test_grants_keep_the_audit_log_append_only_and_allow_maintenance():
         assert table in sql.split("GRANT MAINTAIN ON", 1)[1]
 
 
-@pytest.fixture(scope="module")
-def stack():
+def _compose_services(*profiles: str) -> dict:
     if not shutil.which("docker"):
         pytest.skip("docker not installed")
     env = {"MIGRATOR_DB_PASSWORD": "x", "APP_DB_PASSWORD": "x", "BACKUP_DB_PASSWORD": "x",
            "SESSION_ENCRYPTION_KEY": "x", "BACKUP_AGE_RECIPIENT": "age1x"}
     import os
 
-    r = subprocess.run(["docker", "compose", "-f", "deploy/docker-compose.yml", "--env-file", os.devnull,
+    base = {k: v for k, v in os.environ.items() if k != "COMPOSE_PROFILES"}
+    args = [a for p in profiles for a in ("--profile", p)]
+    r = subprocess.run(["docker", "compose", "-f", "deploy/docker-compose.yml", "--env-file", os.devnull, *args,
                         "config", "--format", "json"], cwd=ROOT, capture_output=True, text=True,
-                       env={**os.environ, **env}, timeout=60)
+                       env={**base, **env}, timeout=60)
     if r.returncode != 0:
         pytest.skip(f"docker compose config failed: {r.stderr[:200]}")
     return json.loads(r.stdout)["services"]
+
+
+@pytest.fixture(scope="module")
+def stack():
+    return _compose_services()
+
+
+def test_mock_oidc_is_opt_in_and_reachable_under_one_url():
+    """The issuer URL must be identical for the browser and backend-api (ADR-19): same name, same port."""
+    mock = _compose_services("oidc")["mock-oidc"]
+    assert mock.get("read_only") is True and mock.get("user") == "10001:10001"
+    (port,) = mock["ports"]
+    assert port["host_ip"] == "127.0.0.1" and str(port["published"]) == str(port["target"]) == "8090"
+    assert mock["environment"]["SERVER_PORT"] == "8090"
+    assert set(mock["networks"]) == {"egress_net"}  # never on the database network
+    assert "oidc.localhost" in mock["networks"]["egress_net"]["aliases"]
 
 
 def test_stack_has_the_nine_containers(stack):
