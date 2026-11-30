@@ -135,6 +135,7 @@ The UI reads that cookie on the server and calls the API with it. Tokens never r
 | Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0`, step by step in [docs/ENTRA.md](docs/ENTRA.md) |
 | Google | `https://accounts.google.com` |
 | Okta | `https://<your-org>.okta.com` (or a custom authorization server) |
+| Stalwart (mail server) | The server's public URL, e.g. `https://mail.example.com`; see [docs/STALWART.md](docs/STALWART.md) (from Stalwart's documentation, not yet tested) |
 
 Register `<LEARNTRACK_PUBLIC_API_URL>/auth/callback` as the redirect URI, then set `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. Keep `LEARNTRACK_COOKIE_SECURE` on behind HTTPS. GitHub sign-in is not OpenID Connect (it issues no ID token), so it is not supported yet.
 
@@ -189,7 +190,7 @@ LEARNTRACK_PLATFORM_ADMINS=alex
 
 Anyone who can reach the port can then act as any demo user, so keep it to your own machine.
 
-**Real sign-in** with an OpenID Connect provider (see the table under *Sign in with OIDC*; for Microsoft Entra ID follow [docs/ENTRA.md](docs/ENTRA.md)):
+**Real sign-in** with an OpenID Connect provider (see the table under *Sign in with OIDC*; for Microsoft Entra ID follow [docs/ENTRA.md](docs/ENTRA.md), for a Stalwart mail server [docs/STALWART.md](docs/STALWART.md)):
 
 ```
 OIDC_ISSUER_URL=https://login.microsoftonline.com/<tenant-id>/v2.0
@@ -372,6 +373,7 @@ These wait on the project owner. The [ADR register](docs/ADRs/README.md#open-que
 | `backend/models/`, `backend/migrations/` | SQLAlchemy models and the Alembic schema (uuidv7 keys, BYTEA evidence vault) |
 | `backend/seed.py`, `fixtures/` | Demo data |
 | `docs/ENTRA.md` | Registering LearnTrack in Microsoft Entra ID (admin center or Azure CLI), filling in `OIDC_*`, and testing `xms_edov` |
+| `docs/STALWART.md` | Using a Stalwart mail server as the OpenID Connect provider (untested, from Stalwart's documentation) |
 | `docs/ADRs/` | Architecture decision records, one per phase or decision |
 | `tests/` | Domain rules, grid conversion, mock repo, mock-vs-API contract tests, page rendering, sign-in, roles, jobs and the container stack |
 
