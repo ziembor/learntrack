@@ -72,4 +72,4 @@ Enum UX: the status `abandon` closes an item. Priority `5-Abandon` is shown as *
 ## Open items to confirm during review of the mock
 - ~~Is the "Parked" wording for priority 5 right?~~ **Confirmed** by the project owner on 2026-11-29 (see ADR-09).
 - ~~Are the dashboard KPIs the right ones?~~ **Confirmed** by the project owner on 2026-11-29: the dashboards are OK as built after the dashboard redesign (KPI tiles, attention items, agenda, CPE burn-up, expiries, spend by funding in base currency, real effort).
-- Should ISACA or other bodies come next after ISC2? *Still open.*
+- ~~Should ISACA or other bodies come next after ISC2?~~ **Decided** by the project owner on 2026-11-29: ISACA and PMI, both built (see ADR-07).

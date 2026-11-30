@@ -29,16 +29,25 @@ This folder records every architectural and direction-setting decision for Learn
 | [ADR-15](ADR_15_Phase_2_FastAPI_And_PostgreSQL.md) | Start phase 2: FastAPI on PostgreSQL, alongside the mock | Accepted | 2026-11-29 | Architecture | Supersedes ADR-12 dependency list; changes ADR-11 fixture path |
 | [ADR-16](ADR_16_Phase_3_OIDC_Sign_In.md) | Phase 3 sign-in: OIDC with PKCE in the API, encrypted server-side sessions | Accepted (slice A; RLS open) | 2026-11-29 | Security | Replaces the X-Dev-User sign-in outside local dev; follows ADR-15 |
 | [ADR-17](ADR_17_Phase_4_PostgreSQL_Job_Queue.md) | Phase 4: PostgreSQL job queue, worker and scheduler (FX sync, expiry alerts, maintenance) | Accepted (slice A; MS Learn and PDF catalog open) | 2026-11-29 | Architecture | Records ADR-13 PG19 checks: ON CONFLICT DO SELECT and REPACK (CONCURRENTLY) verified, with limits |
-| [ADR-18](ADR_18_Phase_5_Corporate_Tenants_And_Roles.md) | Phase 5: corporate tenants, four roles, team views and an append-only audit log | Accepted (app-level isolation; RLS still open) | 2026-11-29 | Security / Scope | Lifts ADR-04 deferral of FR-1 corporate roles; extends ADR-16 first sign-in |
-| [ADR-19](ADR_19_Phase_6_Container_Stack_And_Operations.md) | Phase 6: nine-container stack, least-privilege roles, pgbouncer and encrypted incremental backups | Accepted (WAL streaming and real TLS open) | 2026-11-29 | Operations | Closes ADR-13 PG19 checks (lz4, io_method, virtual generated columns, plan advice) |
+| [ADR-18](ADR_18_Phase_5_Corporate_Tenants_And_Roles.md) | Phase 5: corporate tenants, four roles, team views and an append-only audit log | Accepted (app-level isolation; RLS still open) | 2026-11-29; amended 2026-11-30 | Security / Scope | Lifts ADR-04 deferral of FR-1 corporate roles; extends ADR-16 first sign-in. *Amended 2026-11-30:* Entra's `xms_edov` claim counts as a verified email (with an `email` claim), so Entra users can join organisations and be Platform Admin |
+| [ADR-19](ADR_19_Phase_6_Container_Stack_And_Operations.md) | Phase 6: nine-container stack, least-privilege roles, pgbouncer and encrypted incremental backups | Accepted (WAL streaming, real TLS and a real Entra tenant test open) | 2026-11-29; amended 2026-11-30 | Operations / Security | Closes ADR-13 PG19 checks (lz4, io_method, virtual generated columns, plan advice). *Amended 2026-11-30:* opt-in mock OpenID provider in the stack (profile `oidc`, `http://oidc.localhost:8090`); Microsoft Entra ID setup as the real provider ([docs/ENTRA.md](../ENTRA.md): single tenant, Web client with a secret, optional claims `email` and `xms_edov`), with the ADR-18 amendment |
 
 ## Open questions (not yet decided)
 
 | Raised in | Question | Owner |
 |---|---|---|
-| ADR-01 | Are the dashboard KPIs the right ones? | Project owner, after reviewing the mock |
-| ADR-07 | Which certifying body comes after ISC2 (ISACA?) | Project owner |
-| ADR-07 | Confirm the ISC2 placeholder numbers (cycle totals, Group A minimum, book/article caps) against the current ISC2 CPE handbook | Project owner |
+| ADR-07 | Confirm the ISC2 placeholder numbers (cycle totals 120/15, Group A minimum 90/15, caps: books 5, magazine articles 2, whitepapers 1) against the current ISC2 CPE handbook. The ISACA (45 USD) and PMI (60 USD) fee amounts are unverified suggestions too. | Project owner |
+| ADR-17 | Slice B needs real inputs: a public MS Learn transcript share link, to learn the response format, and a sample PDF course catalog, whose layout the requirements don't describe. Nothing is built against invented formats. | Project owner |
+| ADR-19 | Sign in once against a real Microsoft Entra tenant (`docs/ENTRA.md`, step 7c). Everything up to that point was verified with the mock provider. Needs a tenant where you can register an app. | Project owner |
+
+### Resolved
+
+| Raised in | Question | Answer | Date |
+|---|---|---|---|
+| ADR-01 | Is "Parked" the right wording for priority 5? | Yes ("Accept Parked"); see ADR-09 | 2026-11-29 |
+| ADR-01 | Are the dashboard KPIs the right ones? | Yes, as built after the dashboard redesign | 2026-11-29 |
+| ADR-01, ADR-07 | Which certifying body comes after ISC2? | ISACA and PMI; both profiles are built (ADR-07) | 2026-11-29 |
+| ADR-16, ADR-18 | Turn on row-level security? | Skipped by the project owner ("No, skip. Go to next phase"); isolation stays in the API. Kept as a follow-up in ADR-19. | 2026-11-29 |
 
 ## Template
 

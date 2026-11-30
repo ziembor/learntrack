@@ -13,6 +13,8 @@ Development started with the **end-user experience**:
 
 Running from source needs [uv](https://docs.astral.sh/uv/) and Python 3.13+; API mode also needs Docker. The container stack needs only Docker and PowerShell 7.
 
+Three things wait on input from the project owner; see [Open questions](#open-questions).
+
 ## Run the prototype (no database)
 
 ```powershell
@@ -296,7 +298,7 @@ A workspace is either **personal** (one learner, who administers it) or an **org
 | Tenant Admin | Also **Organisation**: roles and cost centers, email domains and invites, the base currency, and the audit log. An organisation always keeps at least one Tenant Admin. |
 | Platform Admin | Also **Platform**: every workspace, and new organisations. Set by the operator in `LEARNTRACK_PLATFORM_ADMINS` (comma-separated emails or demo users), never from the UI. |
 
-**Who joins an organisation.** It happens only at someone's first OIDC sign-in, and only when the provider says the email is verified:
+**Who joins an organisation.** It happens only at someone's first OIDC sign-in, and only when the provider says the email is verified: `email_verified: true`, or, from Microsoft Entra ID, which never sends that claim, `xms_edov: true` (set up in [docs/ENTRA.md](docs/ENTRA.md), step 4). The same verified email is what makes `LEARNTRACK_PLATFORM_ADMINS` apply.
 - an invite for that email joins them with the invited role;
 - otherwise, an email domain the organisation mapped to that sign-in provider joins them as a Learner;
 - everyone else gets a personal workspace.
@@ -317,7 +319,42 @@ uv run pytest
 
 `tests/test_team.py` covers roles and isolation between users and organisations: 403/404 on every team route, the last-admin rule, the append-only audit log, and joining by invite or domain.
 
-`tests/test_auth.py` runs the whole sign-in flow against the mock provider. It is skipped unless `docker compose --profile oidc up -d` is running.
+`tests/test_auth.py` runs the whole sign-in flow against the mock provider. It is skipped unless `docker compose --profile oidc up -d` is running. Its unit tests (which emails count as verified, including Entra's `xms_edov`) always run.
+
+`tests/test_pages.py` renders every learner page (Dashboard, Roadmap, Credentials, CPE & evidence, Settings) on the demo data, for a personal learner (Alex) and an organisation learner (Kim), and fails on any exception or error message. Each page is opened through `app_ui/main.py`, as a user reaches it: pages link to each other with `st.page_link`, which only works inside the app's navigation. It also checks that Settings keeps the base currency read-only for organisation members. The organisation pages (Team, Organisation, Platform) are rendered per role in `tests/test_team.py`. These tests need no database.
+
+`tests/test_deploy.py` checks the container stack's compose file without starting it: the nine containers, read-only filesystems and users, published ports, network scopes, pgbouncer settings, and the opt-in mock provider. It is skipped when Docker isn't installed.
+
+### Testing Microsoft Entra sign-in (`xms_edov`)
+
+[docs/ENTRA.md, step 7](docs/ENTRA.md#7-test-xms_edov) tests the verified-email rule at three levels:
+
+1. **Unit tests**, no Docker or Entra:
+
+   ```powershell
+   uv run pytest -q tests/test_auth.py -k "verified or upn"
+   ```
+
+2. **End to end with the stack's mock provider** (`COMPOSE_PROFILES=oidc`, see *Run the full container stack*, step 2). Sign in at https://localhost:8443 with an Entra-shaped token, using a new email for each case:
+
+   | Claims at the mock's login page | Expected |
+   |---|---|
+   | `{"email": "pat1@kestrel.example", "xms_edov": true}` | Joins Kestrel Labs as a Learner |
+   | `{"email": "pat2@kestrel.example"}` | A personal workspace |
+   | `{"preferred_username": "pat3@kestrel.example", "xms_edov": true}` | A personal workspace: a UPN is never a verified email |
+
+   ENTRA.md has the database query to compare them, and the Platform Admin check.
+3. **With a real Entra tenant**: check the test user's `mail` and the tenant's verified domains with `az`, make that user Platform Admin, and confirm `email_verified` in the database.
+
+## Open questions
+
+These wait on the project owner. The [ADR register](docs/ADRs/README.md#open-questions-not-yet-decided) tracks them, together with the questions already resolved.
+
+| Question | Why it matters | Where |
+|---|---|---|
+| Confirm the ISC2 placeholder numbers (cycle totals 120/15, Group A minimum 90/15, caps: books 5, magazine articles 2, whitepapers 1) against the current ISC2 CPE handbook. The ISACA (45 USD) and PMI (60 USD) fees are unverified suggestions too. | The requirements don't state these values, but CPE validation and cycle progress use them. | [ADR-07](docs/ADRs/ADR_07_Configurable_CPE_Rule_Profiles.md), `backend/domain/cpe_rules.py` |
+| Provide a public MS Learn transcript share link and a sample PDF course catalog. | Phase 4 slice B (real MS Learn sync, catalog parsing) is waiting for them; nothing is built against invented formats. Until then, the transcript import uses a sample file. | [ADR-17](docs/ADRs/ADR_17_Phase_4_PostgreSQL_Job_Queue.md) |
+| Sign in once against a real Microsoft Entra tenant. | The Entra setup and the `xms_edov` rule are verified only with the mock provider. Needs a tenant where you can register an app. | [docs/ENTRA.md](docs/ENTRA.md), step 7c; [ADR-19](docs/ADRs/ADR_19_Phase_6_Container_Stack_And_Operations.md) |
 
 ## Layout
 
@@ -334,7 +371,9 @@ uv run pytest
 | `backend/services/store.py` | Database operations for one signed-in user |
 | `backend/models/`, `backend/migrations/` | SQLAlchemy models and the Alembic schema (uuidv7 keys, BYTEA evidence vault) |
 | `backend/seed.py`, `fixtures/` | Demo data |
-| `tests/` | Domain rules, grid conversion, mock repo, and mock-vs-API contract tests |
+| `docs/ENTRA.md` | Registering LearnTrack in Microsoft Entra ID (admin center or Azure CLI), filling in `OIDC_*`, and testing `xms_edov` |
+| `docs/ADRs/` | Architecture decision records, one per phase or decision |
+| `tests/` | Domain rules, grid conversion, mock repo, mock-vs-API contract tests, page rendering, sign-in, roles, jobs and the container stack |
 
 CPE rules come from one profile per certifying body: ISC2, ISACA and PMI (PDUs). The ISACA numbers follow ISACA's CPE Policy (2026 edition), and the PMI numbers follow the CCR Handbook (April 2026). See ADR-07 for what is not modelled.
 ISC2 numbers that the requirements do not state (cycle totals, Group A minimums, book and article caps) are placeholders in `backend/domain/cpe_rules.py`. Check them against the current ISC2 CPE handbook.
