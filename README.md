@@ -6,10 +6,12 @@ Development started with the **end-user experience**:
 
 - **Milestone 1:** a clickable Streamlit prototype on demo data (`LEARNTRACK_DATA=mock`, the default).
 - **Phase 2:** the same UI on a FastAPI backend with PostgreSQL 19 (`LEARNTRACK_DATA=api`).
-- **Phase 4 (in progress):** background work in PostgreSQL: a job queue, a worker and a scheduler for daily ECB exchange rates, credential expiry alerts and weekly maintenance (see [ADR-17](docs/ADRs/ADR_17_Phase_4_PostgreSQL_Job_Queue.md)).
-- **Phase 3 (in progress):** real sign-in with OpenID Connect (Authorization Code + PKCE, see [ADR-16](docs/ADRs/ADR_16_Phase_3_OIDC_Sign_In.md)). Row-level security comes next.
+- **Phase 3:** real sign-in with OpenID Connect (Authorization Code + PKCE, see [ADR-16](docs/ADRs/ADR_16_Phase_3_OIDC_Sign_In.md)). Row-level security was skipped.
+- **Phase 4:** background work in PostgreSQL: a job queue, a worker and a scheduler for daily ECB exchange rates, credential expiry alerts and weekly maintenance (see [ADR-17](docs/ADRs/ADR_17_Phase_4_PostgreSQL_Job_Queue.md)).
+- **Phase 5:** organisations and roles (see [ADR-18](docs/ADRs/ADR_18_Phase_5_Corporate_Tenants_And_Roles.md)).
+- **Phase 6:** the full container stack (see [Run the full container stack](#run-the-full-container-stack) and [ADR-19](docs/ADRs/ADR_19_Phase_6_Container_Stack_And_Operations.md)).
 
-Needs [uv](https://docs.astral.sh/uv/) and Python 3.13+. API mode also needs Docker.
+Running from source needs [uv](https://docs.astral.sh/uv/) and Python 3.13+; API mode also needs Docker. The container stack needs only Docker and PowerShell 7.
 
 ## Run the prototype (no database)
 
@@ -128,7 +130,7 @@ The UI reads that cookie on the server and calls the API with it. Tokens never r
 
 | Provider | Value for `OIDC_ISSUER_URL` |
 |---|---|
-| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` |
+| Microsoft Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0`, step by step in [docs/ENTRA.md](docs/ENTRA.md) |
 | Google | `https://accounts.google.com` |
 | Okta | `https://<your-org>.okta.com` (or a custom authorization server) |
 
@@ -156,17 +158,88 @@ Settings use the `LEARNTRACK_` prefix and can live in a `.env` file:
 
 ## Run the full container stack
 
-`deploy/` holds the production shape from the requirements: nine containers, each read-only and (apart from PostgreSQL and pgbouncer, which drop to their own users) running as UID 10001. It is separate from the development `docker-compose.yml` above and has its own volumes.
+`deploy/` holds the production shape from the requirements: nine containers, each read-only and (apart from PostgreSQL and pgbouncer, which drop to their own users) running as UID 10001. It is separate from the development `docker-compose.yml` above: its own compose project (`learntrack-stack`), volumes and `.env`, so both can run side by side.
+
+**You need** Docker (Docker Desktop on Windows) and PowerShell 7 (`pwsh`). Python and uv are not needed: the image installs everything. Run every command below from the repository root.
+
+### 1. Create the secrets (once)
 
 ```powershell
 pwsh deploy/init-env.ps1
 ```
 
+This writes `deploy/.env` (random database passwords, the session key, the backup public key) and `deploy/secrets/backup-identity.txt` (the backup private key). Both are git-ignored.
+- The backup container only gets the public key, so it can't read the backups.
+- **Move `deploy/secrets/backup-identity.txt` somewhere safe, off this machine.** It is the only way to restore a backup.
+- The database passwords are set when the database volume is first created. Running `init-env.ps1 -Force` later writes new passwords that the existing database doesn't know; only do that together with a fresh volume (see *Start over* below).
+
+### 2. Choose how people sign in
+
+Edit `deploy/.env`. Out of the box neither option is on, and the UI shows "Sign-in isn't configured yet".
+
+**A local demo** with the demo users (Alex, Sam, the Kestrel Labs team):
+
+```
+LEARNTRACK_DEV_LOGIN=true
+LEARNTRACK_SEED_DEMO=true
+LEARNTRACK_PLATFORM_ADMINS=alex
+```
+
+Anyone who can reach the port can then act as any demo user, so keep it to your own machine.
+
+**Real sign-in** with an OpenID Connect provider (see the table under *Sign in with OIDC*; for Microsoft Entra ID follow [docs/ENTRA.md](docs/ENTRA.md)):
+
+```
+OIDC_ISSUER_URL=https://login.microsoftonline.com/<tenant-id>/v2.0
+OIDC_CLIENT_ID=<application id>
+OIDC_CLIENT_SECRET=<client secret>
+LEARNTRACK_PLATFORM_ADMINS=you@example.com
+```
+
+Register `https://localhost:8443/auth/callback` (or `<PUBLIC_URL>/auth/callback`) as the redirect URI. The issuer must be reachable from both your browser and the `backend-api` container. Platform Admin by email needs a verified email from the provider.
+
+**Real sign-in against the bundled mock provider** (local only: it signs in anyone as anyone):
+
+```
+COMPOSE_PROFILES=oidc
+OIDC_ISSUER_URL=http://oidc.localhost:8090/learntrack
+OIDC_CLIENT_ID=learntrack-local
+LEARNTRACK_SEED_DEMO=true
+```
+
+`COMPOSE_PROFILES=oidc` adds a tenth container, `mock-oidc`, published on 127.0.0.1:8090. The issuer in the ID token has to match the URL the API was given, so the browser and the API container must use the same address. `oidc.localhost` is that address: browsers send every `*.localhost` name to this machine, and inside Docker the name is an alias of the mock container. Use a Chromium-based browser or Firefox: they resolve `*.localhost` themselves, while Windows command-line tools such as `curl` don't. Keep the dev provider's address (`127.0.0.1:8080`) out of this setup, because inside a container `127.0.0.1` is the container itself.
+
+On the mock's login page any user name works. Put the email in the claims box, for example `{"email": "pat@kestrel.example", "email_verified": true, "name": "Pat"}`: with `LEARNTRACK_SEED_DEMO=true` the demo domain `kestrel.example` is mapped to this issuer, so Pat joins Kestrel Labs as a Learner. Any other email gets a personal workspace. To be Platform Admin, add that email to `LEARNTRACK_PLATFORM_ADMINS`.
+
+### 3. Build and start
+
 ```powershell
 docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
-Then open https://localhost:8443. The certificate is Traefik's self-signed default, so the browser warns until you mount a real one. The HTTP port (8081) redirects to the same host on port 8443, so change `HTTPS_PORT` and `PUBLIC_URL` together, and use the host name from `PUBLIC_URL` (the session cookie is scoped to it).
+The first build takes a few minutes. Containers start in order: PostgreSQL, then `db-migrator` (migrations, grants, and the demo data if `LEARNTRACK_SEED_DEMO=true`), then pgbouncer, the API, the UI and Traefik. Check them:
+
+```powershell
+docker compose -f deploy/docker-compose.yml ps -a
+```
+
+Everything should be `Up` (most also `healthy`), and `db-migrator` should be `Exited (0)`: it runs once per `up` and stops.
+
+### 4. Open it
+
+Open **https://localhost:8443**. The certificate is Traefik's self-signed default, so the browser warns; accept it for this local address. http://localhost:8081 redirects there.
+
+Use the host name from `PUBLIC_URL` (`localhost` by default): the session cookie is scoped to it. To use other ports, set `HTTPS_PORT` and `HTTP_PORT` in `deploy/.env` and change `PUBLIC_URL` to match. The HTTP redirect always points to port 8443, so with another HTTPS port open the HTTPS address directly.
+
+### Everyday commands
+
+| To | Run |
+|---|---|
+| See logs (all, or one container) | `docker compose -f deploy/docker-compose.yml logs -f` / `... logs -f backend-api` |
+| Apply a code change or a new migration | `docker compose -f deploy/docker-compose.yml up -d --build` (the migrator runs again) |
+| Apply a change to `deploy/.env` | `docker compose -f deploy/docker-compose.yml up -d` (recreates the containers that use it) |
+| Stop, keeping the data | `docker compose -f deploy/docker-compose.yml down` |
+| Start over | `docker compose -f deploy/docker-compose.yml down -v` (**deletes the database and the backups**), then `pwsh deploy/init-env.ps1 -Force` if you want new passwords |
 
 | Container | Does |
 |---|---|
@@ -179,21 +252,38 @@ Then open https://localhost:8443. The certificate is Traefik's self-signed defau
 | `postgres-db` | PostgreSQL 19. Not published to the host. |
 | `db-backup` | Encrypted full plus incremental backups, daily by default. |
 
-**Secrets.** `init-env.ps1` writes random passwords and the session key to `deploy/.env`, and an age key pair to `deploy/secrets/`. Both are git-ignored.
-- The backup container only gets the public key, so it can't read the backups.
-- **Move `deploy/secrets/backup-identity.txt` somewhere safe.** It is the only way to restore.
+### Backups
 
-**Sign-in.** Set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `deploy/.env`. The issuer URL must be reachable from both the browser and the API container.
+`db-backup` takes a backup when it starts and then every `BACKUP_INTERVAL_SECONDS` (default one day). Each chain is one full backup plus incrementals (`BACKUP_FULL_EVERY`, default 7 backups per chain), and the last `BACKUP_KEEP_CHAINS` chains (default 2) are kept in the `learntrack-stack_pg_backups` volume. Set these in `deploy/.env`.
 
-The demo sign-in is off in the stack. For a local demo only, set `LEARNTRACK_DEV_LOGIN=true` and `LEARNTRACK_SEED_DEMO=true`. Then anyone who can reach the port can act as any demo user.
+Take a backup now, and list what is there:
 
-**Restore.** Restore a backup chain into an empty volume, then start PostgreSQL 19 on it:
+```powershell
+docker compose -f deploy/docker-compose.yml exec db-backup backup.sh incr
+```
+
+```powershell
+docker compose -f deploy/docker-compose.yml exec db-backup ls -lR /backups
+```
+
+`backup.sh full` starts a new chain instead. Copy the volume (or `/backups`) off the machine yourself; the stack keeps backups next to the database.
+
+**Restore** a chain into an empty volume, then start PostgreSQL 19 on it:
 
 ```powershell
 docker run --rm --entrypoint sh -v learntrack-stack_pg_backups:/backups:ro -v ${PWD}/deploy/secrets:/secrets:ro -v restored:/restore learntrack-backup:local -c 'restore.sh /backups/$(cat /backups/CURRENT) /secrets/backup-identity.txt /restore/data'
 ```
 
-The volume must be writable by UID 10001. Sign-in sessions are not in backups, so everyone signs in again after a restore.
+The volume must be writable by UID 10001. Add a sequence number (for example `003`) after `/restore/data` to stop at an earlier backup in the chain. Sign-in sessions are not in backups, so everyone signs in again after a restore. Changes after the last backup are lost: continuous WAL archiving is not set up yet.
+
+### When something goes wrong
+
+- **`run deploy/init-env.ps1`** from compose: `deploy/.env` is missing. Run step 1.
+- **A container keeps restarting, or `db-migrator` exited with an error:** `docker compose -f deploy/docker-compose.yml logs db-migrator` (or the container's name).
+- **Password authentication failed** after `init-env.ps1 -Force`: the database still has the old passwords. Start over with `down -v`, or put the old values back.
+- **"Sign-in isn't configured yet":** set the demo or OIDC values in step 2, then `up -d`.
+- **The browser can't open `oidc.localhost`:** use Chrome, Edge or Firefox, or add `127.0.0.1 oidc.localhost` to the hosts file. **"Provider says its issuer is …"**: the browser and the API reached the mock under different addresses; keep `OIDC_ISSUER_URL` exactly as above.
+- **Port already in use:** change `HTTPS_PORT` / `HTTP_PORT` (and `PUBLIC_URL`) in `deploy/.env`.
 
 ## Organisations and roles
 

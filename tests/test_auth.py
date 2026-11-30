@@ -11,7 +11,7 @@ import pytest
 
 from backend.auth import LOGIN_COOKIE, SESSION_COOKIE
 from backend.auth.crypto import EncryptionKeyError, TokenCipher, digest, pkce_challenge, pkce_pair
-from backend.auth.oidc import OidcClient, OidcError
+from backend.auth.oidc import OidcClient, OidcError, identity_from_claims
 from backend.auth.routes import safe_return_to
 from backend.settings import Settings
 from tests.conftest import TEST_DB_URL
@@ -225,3 +225,30 @@ def test_callback_refuses_a_state_from_another_browser(oidc_client):
     _set_cookie(c, LOGIN_COOKIE, "some-other-state")
     r = c.get(idp.headers["location"].replace("http://testserver", ""), follow_redirects=False)
     assert r.status_code == 400 and SESSION_COOKIE not in r.cookies
+
+
+# ---- which emails count as verified (ADR-18; Entra: docs/ENTRA.md) ------------------------------------
+ENTRA = "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0"
+
+
+@pytest.mark.parametrize("claims, verified", [
+    ({"email": "pat@kestrel.example", "email_verified": True}, True),         # OIDC standard (Google, Okta, mock)
+    ({"email": "pat@kestrel.example", "xms_edov": True}, True),               # Entra optional claim
+    ({"email": "pat@kestrel.example", "xms_edov": "true"}, True),             # same, sent as a string
+    ({"email": "pat@kestrel.example", "email_verified": "True"}, True),
+    ({"email": "pat@kestrel.example"}, False),                                # Entra without xms_edov
+    ({"email": "pat@kestrel.example", "xms_edov": False}, False),
+    ({"email": "pat@kestrel.example", "email_verified": False, "xms_edov": "false"}, False),
+    ({"email": "pat@kestrel.example", "email_verified": 1}, False),           # only a real true counts
+    ({"preferred_username": "pat@kestrel.example", "xms_edov": True}, False),  # a UPN is never a verified email
+    ({"email": "", "email_verified": True}, False),
+])
+def test_verified_email_needs_the_email_claim_and_a_provider_flag(claims, verified):
+    ident = identity_from_claims(ENTRA, {"sub": "abc", **claims})
+    assert ident.email_verified is verified
+
+
+def test_entra_identity_falls_back_to_the_upn_for_display_only():
+    ident = identity_from_claims(ENTRA, {"sub": "abc", "preferred_username": "pat@contoso.example", "name": "Pat"})
+    assert (ident.issuer, ident.subject, ident.email, ident.name) == (ENTRA, "abc", "pat@contoso.example", "Pat")
+    assert ident.email_verified is False
