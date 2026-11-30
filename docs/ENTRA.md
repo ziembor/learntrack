@@ -57,7 +57,20 @@ What LearnTrack takes from the ID token:
 | The user's identity | `iss` + `sub` | Stable per user and app. |
 | Email | `email`, or `preferred_username` (usually the UPN) when there is no `email` | Entra sends `email` only when the user has an email address (the *mail* attribute). |
 | Display name | `name` | |
-| "Email verified" | `email_verified` | **Entra never sends this claim.** See [Limitation](#limitation-organisations-and-platform-admin). |
+| "Email verified" | `xms_edov` (or the standard `email_verified`) | Entra never sends `email_verified`. Add the optional claim `xms_edov` as below; without it nobody can join an organisation or be Platform Admin. |
+
+**Add the optional claims `email` and `xms_edov`** to the ID token:
+
+1. Go to **Token configuration → Add optional claim**.
+2. Select token type **ID**, tick **email** and **xms_edov**, and select **Add**.
+3. If Entra asks to turn on the Microsoft Graph email permission, tick it and confirm.
+
+`xms_edov` ("email domain owner verified") is `true` when the email's domain is a verified domain of the tenant the account lives in. LearnTrack then trusts the email, just as it trusts `email_verified: true` from other providers:
+
+- **Invites** and **email-domain mappings** (Organisation page) can join the user to an organisation at their first sign-in. A domain mapping must name this tenant's issuer, `https://login.microsoftonline.com/<tenant-id>/v2.0`.
+- **`LEARNTRACK_PLATFORM_ADMINS`** works with that user's email.
+
+It is `false` or absent when the domain isn't verified, for example for some guest accounts (Microsoft's docs: SAML/WS-Fed and Facebook guests never have verified domains). Those users still sign in, into a personal workspace. LearnTrack never treats `preferred_username` (the UPN) as a verified email, even when it looks like one.
 
 Optional: to let only some people sign in, go to **Entra ID → Enterprise applications → LearnTrack → Properties**, set **Assignment required?** to **Yes**, and assign users or groups under **Users and groups**.
 
@@ -118,15 +131,7 @@ docker compose -f deploy/docker-compose.yml logs --tail 50 backend-api
 | "The sign-in provider refused the code (401)" | The client secret is wrong (often the **Secret ID** was copied instead of the **Value**) or has expired. Check the **Expires** column under **Certificates & secrets**, and create a new one if needed (step 3). |
 | "The ID token was rejected (…aud…)" | `OIDC_CLIENT_ID` doesn't match the app the token was issued for. |
 | "Sign-in isn't configured yet" | The API didn't get `OIDC_ISSUER_URL`. Run `up -d` after editing `deploy/.env`. |
-
-## Limitation: organisations and Platform Admin
-
-LearnTrack trusts an email address only when the ID token says `email_verified: true` ([ADR-18](ADRs/ADR_18_Phase_5_Corporate_Tenants_And_Roles.md)). Entra never sends `email_verified`, so today, with Entra:
-
-- everyone who signs in gets a **personal workspace**: invites and email-domain mappings never join them to an organisation;
-- **`LEARNTRACK_PLATFORM_ADMINS` doesn't apply** to Entra users, because it also requires a verified email.
-
-Entra's equivalent is the optional claim `xms_edov` ("email domain owner verified", added under **Token configuration → Add optional claim → ID**). LearnTrack doesn't read it yet; accepting it is a code change.
+| Signed in, but into a personal workspace instead of the organisation, or Platform Admin doesn't apply | The ID token had no `email` or no `xms_edov: true`: add both optional claims (step 4), and check that the user's email domain is verified in the tenant. A domain mapping must use exactly the `OIDC_ISSUER_URL` value as its issuer. Platform Admin is re-checked at every sign-in, so signing out and in again is enough. Joining an organisation happens only at a user's **first** sign-in: a user who already has a personal workspace stays there. |
 
 ## Why single tenant
 

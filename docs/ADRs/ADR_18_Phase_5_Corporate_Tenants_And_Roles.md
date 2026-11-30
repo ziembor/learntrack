@@ -34,6 +34,8 @@ This is the first phase in which a tenant holds more than one user. **Row-level 
    - otherwise a **domain mapping** (`tenant_domains`: domain + IdP issuer) makes the user a learner.
 
    Both require the ID token to say `email_verified: true` and, for domains, to come from the mapped issuer. A free-form email claim is not enough. Existing users are never moved automatically.
+
+   *Amended 2026-11-30:* Microsoft Entra ID never sends `email_verified`. Its optional ID-token claim `xms_edov` ("email domain owner verified": the email's domain is verified by the tenant the account lives in) now counts the same way, so Entra users can join by invite or domain and be Platform Admin. In both cases the `email` claim itself must be present; `preferred_username` (Entra's UPN) never counts. The claim is accepted from any issuer: a provider's admin could set `email_verified` anyway, and domain mappings stay pinned to their issuer. See `identity_from_claims` in `backend/auth/oidc.py` and `docs/ENTRA.md`.
 5. **Cost centers and budgets.**
    - The `cost_centers` table holds `code`, `name`, `annual_budget` and `currency`; `users.cost_center_id` assigns a member.
    - The budget summary is the members' `employer-budget` spend in the year, normalized to the tenant's base currency with the shared `ws.spend_rows`, compared with the budget (converted to base too).
