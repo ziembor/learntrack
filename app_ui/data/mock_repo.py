@@ -15,12 +15,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from app_ui.data.mock_team import MockTeamMixin
+from app_ui.data.mock_team import MockTeamMixin, platform_rows
 from backend import fixtures
 from backend.domain.alerts import expiry_notification
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import CycleProgress, ValidationResult
-from backend.domain.providers import PLATFORM_PROVIDERS
+from backend.domain.providers import remove_in_list, upsert_in_list
 
 Record = dict[str, Any]
 
@@ -31,15 +31,46 @@ def _new_id(prefix: str) -> str:
 
 class MockRepository(MockTeamMixin):
     def __init__(self, store: dict, persona_id: str, today: date) -> None:
-        if persona_id not in store:
-            state = copy.deepcopy(fixtures.persona(persona_id))
-            state["blobs"] = {}
-            store[persona_id] = state
-        self._s: Record = store[persona_id]
         self._store = store
         self.persona_id = persona_id
         self.auth_mode = "mock"
         self.today = today
+        if persona_id not in store:
+            state = copy.deepcopy(fixtures.persona(persona_id))
+            state["blobs"] = {}
+            store[persona_id] = state
+            self._s: Record = state
+            self._seed_providers()
+        else:
+            self._s = store[persona_id]
+
+    def _seed_providers(self) -> None:
+        """Turn a fresh fixture's learning sources into state: own list ids, and activity codes into ids (ADR-20)."""
+        self._s["providers"] = [
+            {"id": f"lp-u-{p['code']}", "scope": "user", "code": p["code"], "name": p["name"], "url": p["url"],
+             "archived": False} for p in self._s.pop("providers", [])]
+        for activity in self._s["activities"]:
+            code = activity.pop("provider", None)
+            if code:
+                found = self._find_source(code)
+                if found is None:
+                    raise ValueError(f"Fixture {self.persona_id}: no learning source with code {code!r}")
+                activity["provider_id"] = found["id"]
+
+    def _find_source(self, code: str) -> Record | None:
+        """Same precedence as the API's provider_id_for_code: own, then organisation, then platform."""
+        org = self._org()
+        for rows in (self._s["providers"], org["providers"] if org else [], platform_rows(self._store)):
+            found = next((p for p in rows if p["code"] == code and not p["archived"]), None)
+            if found:
+                return found
+        return None
+
+    def _provider_in_use(self, provider_id: str) -> bool:
+        """Any activity of any workspace (the database's foreign key looks at all of them)."""
+        return any(a.get("provider_id") == provider_id
+                   for state in self._store.values() if isinstance(state, dict) and "activities" in state
+                   for a in state["activities"])
 
     # ---- identity / profile -------------------------------------------------
     def list_personas(self) -> list[Record]:
@@ -60,10 +91,22 @@ class MockRepository(MockTeamMixin):
 
     # ---- roadmap ------------------------------------------------------------
     def list_providers(self) -> list[Record]:
-        # Only the platform list exists so far; it is never stored per persona.
-        rows = [{"id": f"lp-{code}", "scope": "platform", "code": code, "name": name, "url": url, "archived": False}
-                for code, name, url in PLATFORM_PROVIDERS]
-        return sorted(rows, key=lambda p: p["name"].lower())
+        """What this user can see: platform, own organisation's, and own. Archived entries included (ADR-20)."""
+        org = self._org()
+        rows = [*platform_rows(self._store), *(org["providers"] if org else []), *self._s["providers"]]
+        return sorted((dict(p) for p in rows), key=lambda p: p["name"].lower())
+
+    def list_own_providers(self) -> list[Record]:
+        return sorted((dict(p) for p in self._s["providers"]), key=lambda p: p["name"].lower())
+
+    def save_own_provider(self, provider: Record) -> Record:
+        row, _before = upsert_in_list(
+            self._s["providers"], provider, scope="user", new_id=lambda: _new_id("lp-u"),
+            duplicate="You already have a learning source with this name.")
+        return row
+
+    def delete_own_provider(self, provider_id: str) -> str:
+        return remove_in_list(self._s["providers"], provider_id, in_use=self._provider_in_use(provider_id))
 
     def list_activities(self) -> list[Record]:
         return self._s["activities"]

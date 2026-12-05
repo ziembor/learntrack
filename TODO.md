@@ -54,35 +54,36 @@ Run against PostgreSQL 19 on 2026-12-05: 232 tests passed, 3 skipped (mock sign-
 - [x] Verified in the container stack (2026-12-05): `app_user` can read and write `learning_providers`.
 
 ### 2. Backend and API
+Written 2026-12-05. The API and database tests for this section and 3–4 were not run: no PostgreSQL here (run `uv run pytest` with the test database up).
 - [x] `GET /providers` (merged list, archived included) and one visibility filter for list and save.
 - [x] On activity save, reject a `provider_id` the caller cannot see. An activity that already has a
       since-archived provider still saves.
 - [x] `provider_id` in `ACTIVITY_FIELDS` and `backend/api/schemas.py`.
 - [x] MS Learn import sets Microsoft Learn on imported activities (platform list only).
 - [x] JSON export includes the visible providers.
-- [ ] Routes: `/providers/mine` (any user), `/admin/providers` (Tenant Admin), `/platform/providers`
-      (Platform Admin).
-- [ ] Validate links in the API (`http` / `https`, length limits); the database already refuses others.
-- [ ] Audit tenant and platform changes. `TeamService.audit` files events under the actor's tenant by default;
-      where platform changes go is open (see above).
-- [ ] "Reset demo data" removes own providers. In `WorkspaceStore.wipe()` delete activities before providers,
-      or the foreign key refuses (the seed's tenant move calls `wipe()` too).
+- [x] Routes: `/providers/mine` (any user), `/admin/providers` (Tenant Admin), `/platform/providers`
+      (Platform Admin). Unused entries are deleted; used ones are archived (ADR-20). Restore with `archived: false`.
+- [x] Validate links in the API (`http` / `https`, length limits), in `backend.domain.providers.clean_provider`.
+- [x] Audit tenant changes (`learning_source.*`). Platform changes are not audited yet: where they go is open (see above).
+- [x] "Reset demo data" removes own providers. `WorkspaceStore.wipe()` deletes activities before providers.
 
 ### 3. UI
 - [x] `list_providers` in the `Repository` protocol, `api_repo.py` and `mock_repo.py`.
 - [x] Roadmap: picker in the activity form, grid column, filter, search, link on cards and in the edit dialog.
-- [ ] Editing methods in the repositories, `mock_team.py` included. In the mock store, platform and tenant lists
+- [x] Editing methods in the repositories, `mock_team.py` included. In the mock store, platform and tenant lists
       sit outside per-persona data so switching personas keeps them.
-- [ ] Settings: new "Learning sources" tab for own entries, with platform and organisation entries read-only.
-- [ ] Organisation page: tab for the tenant list. Platform page: section for the platform list.
-- [ ] Add sources to `fixtures/personas/*.json` and `fixtures/tenants/kestrel.json`. Needs code-to-id lookup in
-      both the seed and the mock: a `provider` key in a fixture is ignored today.
+- [x] Settings: new "Learning sources" tab for own entries, with platform and organisation entries read-only.
+- [x] Organisation page: tab for the tenant list. Platform page: section for the platform list. Both use
+      `app_ui/components/sources.py`.
+- [x] Add sources to `fixtures/personas/*.json` and `fixtures/tenants/kestrel.json` (a `provider` code on some
+      activities). The seed and the mock resolve codes to ids (own list, then organisation, then platform).
 
 ### 4. Tests and docs
 - [x] Slice 1: isolation between organisations, archived entries, mock and API parity, grid changes, import.
 - [x] Migration up and down.
-- [ ] Isolation between users' own entries; role checks on all admin routes; reset tests.
-- [ ] README and `docs/MANUALLY_TESTING.md`.
+- [x] Isolation between users' own entries; role checks on all admin routes; reset tests: `tests/test_learning_sources.py`.
+      The mock and rule tests run without a database; the API ones were not run yet.
+- [x] README ("Learning sources") and `docs/MANUALLY_TESTING.md`.
 
 ### Suggested order
 1. ADR-20, database, platform list, read API, picker on the roadmap.

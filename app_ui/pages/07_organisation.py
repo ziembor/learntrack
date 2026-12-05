@@ -7,6 +7,7 @@ import json
 import pandas as pd
 import streamlit as st
 
+from app_ui.components.sources import manage_sources
 from app_ui.components.widgets import badge, empty_state, money
 from app_ui.data.org_view import NONE, member_changes
 from app_ui.data.repository import get_repo
@@ -24,6 +25,7 @@ try:
     members = repo.team_members()
     cost_centers = repo.list_cost_centers()
     domains = repo.list_domains()
+    sources = repo.list_tenant_providers()
 except PermissionError as exc:
     st.error(str(exc), icon=":material/lock:")
     st.stop()
@@ -43,8 +45,8 @@ def attempt(action, success: str) -> None:
         st.rerun()
 
 
-members_tab, cc_tab, signin_tab, ccy_tab, log_tab = st.tabs(
-    ["Members", "Cost centers", "Sign-in & invites", "Currency", "Audit log"], key="org_tabs")
+members_tab, cc_tab, sources_tab, signin_tab, ccy_tab, log_tab = st.tabs(
+    ["Members", "Cost centers", "Learning sources", "Sign-in & invites", "Currency", "Audit log"], key="org_tabs")
 
 # ---- members ---------------------------------------------------------------------------------------
 with members_tab:
@@ -107,6 +109,13 @@ with cc_tab:
         if st.button("Remove", disabled=gone is None, icon=":material/delete:"):
             attempt(lambda: repo.delete_cost_center(gone["id"]), f"Cost center {gone['code']} removed")
 
+# ---- learning sources (ADR-20): the organisation's list, shown to its members ---------------------------
+with sources_tab:
+    st.caption("Learning sources for everyone at this organisation, next to the platform list. Members can add "
+               "their own in Settings. Every change is recorded in the audit log.")
+    manage_sources("org_src", sources, repo.save_tenant_provider, repo.delete_tenant_provider,
+                   empty="No organisation learning sources yet.")
+
 # ---- sign-in: domains and invites --------------------------------------------------------------------
 with signin_tab:
     left, right = st.columns(2, gap="large")
@@ -160,7 +169,9 @@ ACTIONS = {"member.join": "Joined", "member.update": "Member changed", "audit.ex
            "cost_center.create": "Cost center added", "cost_center.update": "Cost center changed",
            "cost_center.delete": "Cost center removed", "domain.add": "Domain added", "domain.remove": "Domain removed",
            "invite.add": "Invited", "invite.remove": "Invite withdrawn", "tenant.currency": "Currency changed",
-           "tenant.create": "Organisation created"}
+           "tenant.create": "Organisation created", "learning_source.create": "Learning source added",
+           "learning_source.update": "Learning source changed", "learning_source.archive": "Learning source archived",
+           "learning_source.delete": "Learning source removed"}
 with log_tab:
     events = repo.list_audit_events()
     names = {m["id"]: m["display_name"] for m in members}
@@ -175,6 +186,7 @@ with log_tab:
         def about(e: dict) -> str:
             state = e.get("after") or e.get("before") or {}
             return (names.get(e["target_id"]) or state.get("email") or state.get("domain") or state.get("code")
+                    or state.get("name")
                     or e["target_id"] or "")
 
         st.dataframe(pd.DataFrame([{"When": e["at"][:19].replace("T", " "), "Who": e["actor"],

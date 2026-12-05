@@ -17,7 +17,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend import fixtures
 from backend.db import engine_for, make_sessionmaker
 from backend.domain import workspace as ws
-from backend.models import CostCenter, CpeEntry, EvidenceFile, FxRate, PassedExam, Tenant, TenantDomain, User
+from backend.domain.providers import clean_provider
+from backend.models import (
+    CostCenter,
+    CpeEntry,
+    EvidenceFile,
+    FxRate,
+    LearningProvider,
+    PassedExam,
+    Tenant,
+    TenantDomain,
+    User,
+)
 from backend.services.store import WorkspaceStore
 from backend.settings import get_settings, today
 
@@ -30,6 +41,17 @@ async def seed_fx(session: AsyncSession) -> None:
         await session.execute(stmt.on_conflict_do_update(
             index_elements=[FxRate.as_of, FxRate.currency], set_={"per_eur": stmt.excluded.per_eur}
         ))
+
+
+async def ensure_tenant_providers(session: AsyncSession, tenant: Tenant, entries: list[dict]) -> None:
+    """The organisation's learning sources from the fixture (ADR-20). Adds missing codes only."""
+    existing = set(await session.scalars(select(LearningProvider.code).where(
+        LearningProvider.scope == "tenant", LearningProvider.tenant_id == tenant.id)))
+    for e in entries:
+        if e["code"] not in existing:
+            name, url = clean_provider(e["name"], e["url"])
+            session.add(LearningProvider(scope="tenant", tenant_id=tenant.id, code=e["code"], name=name, url=url))
+    await session.flush()
 
 
 async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Tenant:
@@ -46,6 +68,7 @@ async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Te
                     TenantDomain.tenant_id == tenant.id, TenantDomain.domain == d["domain"]))
                 if row is not None:
                     row.issuer = issuer
+        await ensure_tenant_providers(session, tenant, data.get("providers", []))
         return tenant
     tenant = Tenant(slug=slug, name=data["name"], kind="corporate", base_currency=data["base_currency"])
     session.add(tenant)
@@ -56,6 +79,7 @@ async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Te
     for d in data["domains"]:
         session.add(TenantDomain(tenant_id=tenant.id, domain=d["domain"], issuer=issuer or d["issuer"]))
     await session.flush()
+    await ensure_tenant_providers(session, tenant, data.get("providers", []))
     return tenant
 
 
@@ -102,9 +126,17 @@ async def load_persona(session: AsyncSession, user: User, tenant: Tenant) -> Non
     else:
         tenant.base_currency = p["base_currency"]
 
+    for e in data.get("providers", []):  # the learner's own sources (ADR-20)
+        await store.save_own_provider(e)
     activity_ids = {}
     for a in data["activities"]:
-        saved = await store.upsert_activity({k: v for k, v in a.items() if k != "id"})
+        activity = {k: v for k, v in a.items() if k != "id"}
+        code = activity.pop("provider", None)  # a source code from the fixture, resolved to its id
+        if code:
+            activity["provider_id"] = await store.provider_id_for_code(code)
+            if activity["provider_id"] is None:
+                raise ValueError(f"Fixture {user.dev_login}: no learning source with code {code!r}")
+        saved = await store.upsert_activity(activity)
         activity_ids[a["id"]] = saved["id"]
     for c in data["credentials"]:
         await store.add_credential({k: v for k, v in c.items() if k != "id"})

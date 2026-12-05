@@ -308,6 +308,16 @@ A workspace is either **personal** (one learner, who administers it) or an **org
 
 The audit log is append-only: database triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_events`. Row-level security is still not on. Isolation between organisations comes from the API's role checks, and a member of another organisation is always "not found". See [ADR-18](docs/ADRs/ADR_18_Phase_5_Corporate_Tenants_And_Roles.md).
 
+## Learning sources
+
+A learning source is where an activity is learnt (Microsoft Learn, ISC2, a local meetup). Three lists, one table (ADR-20):
+
+- **Platform**: the starting list (Microsoft Learn, ISC2, ISACA, PMI, CompTIA, Coursera, Udemy, Pluralsight). The Platform Admin changes it on the **Platform** page.
+- **Organisation**: the Tenant Admin changes it on the **Organisation** page, under *Learning sources*. Members see it.
+- **Your own**: every learner manages theirs in **Settings → Learning sources**.
+
+On the roadmap a learner picks from the platform list, their organisation's list and their own. Removing a source that an activity uses **archives** it: pickers stop offering it, and the activities that have it keep it. An unused source is deleted. Links must start with `http://` or `https://`. Changes to the organisation list are in the audit log; changes to the platform list are not yet (where they belong is still open, see ADR-20).
+
 ## Tests
 
 ```powershell

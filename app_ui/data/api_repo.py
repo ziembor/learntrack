@@ -102,6 +102,24 @@ class ApiRepository:
     def list_providers(self) -> list[Record]:
         return self._get("/providers")
 
+    def _save_provider(self, base: str, provider: Record) -> Record:
+        if provider.get("id"):
+            body = {k: provider[k] for k in ("name", "url", "archived") if k in provider}
+            return self._send("PATCH", f"{base}/{provider['id']}", json=body).json()
+        return self._send("POST", base, json={"name": provider.get("name"), "url": provider.get("url")}).json()
+
+    def _delete_provider(self, base: str, provider_id: str) -> str:
+        return self._send("DELETE", f"{base}/{provider_id}").json()["outcome"]
+
+    def list_own_providers(self) -> list[Record]:
+        return self._get("/providers/mine")
+
+    def save_own_provider(self, provider: Record) -> Record:
+        return self._save_provider("/providers/mine", provider)
+
+    def delete_own_provider(self, provider_id: str) -> str:
+        return self._delete_provider("/providers/mine", provider_id)
+
     def list_activities(self) -> list[Record]:
         return self._get("/activities")
 
@@ -294,8 +312,26 @@ class ApiRepository:
     def list_audit_events(self, limit: int = 200) -> list[Record]:
         return self._get("/admin/audit-events", limit=limit)
 
+    def list_tenant_providers(self) -> list[Record]:
+        return self._get("/admin/providers")
+
+    def save_tenant_provider(self, provider: Record) -> Record:
+        return self._save_provider("/admin/providers", provider)
+
+    def delete_tenant_provider(self, provider_id: str) -> str:
+        return self._delete_provider("/admin/providers", provider_id)
+
     def list_tenants(self) -> list[Record]:
         return self._get("/platform/tenants")
 
     def create_tenant(self, tenant: Record) -> Record:
         return self._send("POST", "/platform/tenants", json=tenant).json()
+
+    def list_platform_providers(self) -> list[Record]:
+        return self._get("/platform/providers")
+
+    def save_platform_provider(self, provider: Record) -> Record:
+        return self._save_provider("/platform/providers", provider)
+
+    def delete_platform_provider(self, provider_id: str) -> str:
+        return self._delete_provider("/platform/providers", provider_id)

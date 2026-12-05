@@ -56,6 +56,19 @@ class ActivityIn(_In):
     exam_date: date | None = None
 
 
+class ProviderIn(_In):
+    """A learning source (ADR-20). Length and link rules are checked by backend.domain.providers.clean_provider."""
+
+    name: str
+    url: str
+
+
+class ProviderPatch(_In):
+    name: str | None = None
+    url: str | None = None
+    archived: bool | None = None  # False restores an archived entry
+
+
 class CredentialIn(_In):
     cert_id: str = Field(max_length=64)
     name: str

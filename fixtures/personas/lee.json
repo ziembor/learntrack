@@ -34,6 +34,7 @@
     {
       "id": "le-a02",
       "code": "AZ-500",
+      "provider": "kestrel-academy",
       "title": "AZ-500 Azure Security Engineer",
       "activity_type": "exam",
       "delivery_method": "Online Self-Paced",

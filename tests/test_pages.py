@@ -42,7 +42,7 @@ def test_settings_page_tabs_and_currency_lock(monkeypatch, persona, locked):
     at.run()
     at.switch_page("pages/05_admin.py").run()
     assert at.title[0].value == "Settings"
-    assert [t.label for t in at.tabs] == ["Profile", "CPE cycles", "Currency & rates", "Your data"]
+    assert [t.label for t in at.tabs] == ["Profile", "CPE cycles", "Learning sources", "Currency & rates", "Your data"]
     (currency,) = [r for r in at.radio if r.label == "Base currency"]
     assert currency.disabled is locked
 
@@ -57,6 +57,8 @@ def test_roadmap_learning_source_link_edit_and_filter(monkeypatch):
     at.switch_page("pages/02_roadmap.py").run()
     first = at.session_state["mock_store"]["alex"]["activities"][0]
     first["provider_id"] = "lp-isc2"
+    # The fixture's ISC2 webinar (a08) also has ISC2; this test is about the single-item case.
+    next(a for a in at.session_state["mock_store"]["alex"]["activities"] if a["id"] == "a08")["provider_id"] = None
     at.run()
     assert any("](<https://www.isc2.org>)" in c.value for c in at.caption)
 

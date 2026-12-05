@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+from app_ui.components.sources import manage_sources
 from app_ui.data.repository import get_repo
 from backend.domain.enums import Currency
 
@@ -51,3 +52,11 @@ with st.form("new_tenant", clear_on_submit=True):
         else:
             st.toast(f"{t['name']} created", icon="🏢")
             st.rerun()
+
+# ---- platform learning sources (ADR-20): the list every workspace sees ---------------------------------
+st.markdown("### Platform learning sources")
+st.caption("Shown to every workspace on this installation. The starting list comes with the database; changes "
+           "here are not in the audit log yet (where platform changes are recorded is still open).")
+platform_sources = repo.list_platform_providers()
+manage_sources("platform_src", platform_sources, repo.save_platform_provider, repo.delete_platform_provider,
+               empty="No platform learning sources.")
