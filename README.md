@@ -318,6 +318,10 @@ A learning source is where an activity is learnt (Microsoft Learn, ISC2, a local
 
 On the roadmap a learner picks from the platform list, their organisation's list and their own. Removing a source that an activity uses **archives** it: pickers stop offering it, and the activities that have it keep it. An unused source is deleted. Links must start with `http://` or `https://`. Changes to the organisation list are in the audit log; changes to the platform list are not yet (where they belong is still open, see ADR-20).
 
+## Roadmap import and export
+
+**Import / export** on the Roadmap page exports the whole roadmap as CSV (semicolon-separated, UTF-8 with a BOM) or Excel. Learning sources are written by name, priorities by label. The last column, **Id**, identifies the activity: an import changes the activity with that Id and adds rows without one. Import never deletes. A file with any problem imports nothing; the page lists the problems by row. Files up to 2 MB and 2000 rows. Logic: `app_ui/data/roadmap_io.py`.
+
 ## Tests
 
 ```powershell
