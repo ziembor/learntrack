@@ -320,7 +320,7 @@ On the roadmap a learner picks from the platform list, their organisation's list
 
 ## Roadmap import and export
 
-**Import / export** on the Roadmap page exports the whole roadmap as CSV (semicolon-separated, UTF-8 with a BOM) or Excel. Learning sources are written by name, priorities by label. The last column, **Id**, identifies the activity: an import changes the activity with that Id and adds rows without one. Import never deletes. A file with any problem imports nothing; the page lists the problems by row. Files up to 2 MB and 2000 rows. Logic: `app_ui/data/roadmap_io.py`.
+**Import / export** on the Roadmap page exports the whole roadmap as CSV (semicolon-separated, UTF-8 with a BOM) or Excel. Learning sources are written by name, priorities by label. The last column, **Id**, identifies the activity: an import changes the activity with that Id. Rows without an Id, or with an Id that is not on the roadmap (for example a deleted activity, or a file from another roadmap), are added as new activities. Import never deletes. A file with any problem imports nothing; the page lists the problems by row. Files up to 2 MB and 2000 rows. Logic: `app_ui/data/roadmap_io.py`.
 
 ## Tests
 

@@ -189,7 +189,8 @@ def _import_export(disabled: bool, help_text: str | None) -> None:
 
         st.divider()
         st.markdown("**Import**")
-        st.caption("Rows with an Id change that activity; rows without an Id are added. Nothing is deleted. "
+        st.caption("Rows with an Id change that activity. Rows without an Id, or with an Id not on your roadmap, "
+                   "are added as new activities. Nothing is deleted. "
                    "If any row has a problem, nothing is imported.")
         uploaded = st.file_uploader("CSV or Excel file", type=["csv", "xlsx"], key=f"rm_io_file_{gen}",
                                     label_visibility="collapsed")
