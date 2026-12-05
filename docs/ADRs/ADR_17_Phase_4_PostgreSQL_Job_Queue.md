@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (slice A: queue, worker, scheduler, FX sync, expiry alerts, maintenance). Slice B (real MS Learn sync, PDF catalog parsing) is waiting for real sample inputs. |
+| Status | Accepted (slice A: queue, worker, scheduler, FX sync, expiry alerts, maintenance). Slice B: the MS Learn import reads a pasted transcript (see Follow-ups); PDF catalog parsing is waiting for a real sample. |
 | Date | 2026-11-29 |
 | Deciders | Project owner ("Go to next phase", after skipping RLS), main working session |
 | Related | ADR-06 (PostgreSQL only), ADR-13 (phase order, verify PG19 claims), ADR-16 (sign-in), req NFR-1, FR-3, compose `worker-sync` and `scheduler` |
@@ -63,9 +63,9 @@ ADR-13 puts background work in phase 4: a PostgreSQL queue (`FOR UPDATE SKIP LOC
   - "multi-channel" NOTIFY is treated as plain NOTIFY.
 
 ## Follow-ups (slice B)
-- **MS Learn sync:**
-  - the learner pastes their public transcript share link in Settings;
-  - a job fetches it into a snapshot, and the existing preview → confirm flow reads that snapshot instead of the fixture;
-  - fetch only `https://learn.microsoft.com/…`, and refuse redirects to other hosts (SSRF).
-  - Needs a real share link to learn the response format.
+- **MS Learn import (changed 2026-12-05, no job needed):** the learner pastes the text of their transcript page into the Credentials page or the first-run wizard.
+  - Planned first as a share-link fetch, then as a PDF upload. Dropped: printing the transcript page gave a PDF with no text layer (letters drawn as shapes), and OCR or an external AI service was not wanted.
+  - Only the "Active certifications" and "Passed exams" tables are read (`backend/domain/mslearn_transcript.py`). Applied skills, learning paths and modules are not imported.
+  - A certification shows the exams passed on the day it was earned; the transcript does not link them.
+  - Import never empties a field or moves an expiry date earlier. The pasted text is not stored.
 - **PDF catalog parsing:** needs a real sample catalog. The requirements do not describe the layout, so no parser will be built against an invented one.

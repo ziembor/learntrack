@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from app_ui.data.mock_repo import MockRepository
+from tests.mslearn_sample import SAMPLE
 
 TODAY = date(2026, 11, 29)
 
@@ -27,14 +28,12 @@ def test_activity_upsert_and_delete(repo):
 
 
 def test_transcript_import_preview_and_apply(repo):
-    preview = repo.preview_transcript_import()
-    new_ids = {c["cert_id"] for c in preview["new_credentials"]}
-    assert new_ids == {"SC-200", "AS-SENTINEL"}
+    preview = repo.preview_transcript_import(SAMPLE)
+    assert {c["cert_id"] for c in preview["new_credentials"]} == {"SC-200", "AAA111-000003"}
     updated = {c["cert_id"]: c["changes"] for c in preview["updated_credentials"]}
     assert updated["AZ-500"]["expires"] == ["2026-12-20", "2027-12-20"]
-    assert len(preview["new_activities"]) == 4
-    repo.apply_import(preview)
-    assert repo.preview_transcript_import()["new_credentials"] == []
+    repo.apply_import(SAMPLE)
+    assert repo.preview_transcript_import(SAMPLE)["new_credentials"] == []
     assert "SC-200" in repo._s["passed_exams"]
 
 

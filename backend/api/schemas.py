@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.domain.mslearn_transcript import MAX_CHARS
+
 ActivityTypeT = Literal["exam", "refresh", "course", "esi-course", "blended-course", "workshop", "webinar",
                         "conference", "book", "assessment"]
 StatusT = Literal["planned", "prepare", "paid", "it-happens-now", "done", "postponed", "failed-rework",
@@ -90,6 +92,10 @@ class CredentialPatch(_In):
     earned: date | None = None
     expires: date | None = None
     badge_url: str | None = None
+
+
+class TranscriptIn(_In):
+    text: str = Field(min_length=1, max_length=MAX_CHARS)
 
 
 class CycleIn(_In):

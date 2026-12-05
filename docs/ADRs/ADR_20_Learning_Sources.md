@@ -43,7 +43,7 @@ Learning sources are providers with a link, kept in one table with a `platform`,
    A CHECK enforces the table above. `code` and `name` (ignoring case) are unique within one list. Because PostgreSQL treats NULLs as distinct, this needs partial unique indexes or `NULLS NOT DISTINCT`.
 3. **Activities** get an optional `provider_id`. The foreign key must refuse deleting a referenced provider while still letting a user or tenant be deleted with everything they own (`NO ACTION`, not `RESTRICT`; to be tested).
 4. **Archive and delete.** Removing an entry that any activity uses archives it: it leaves the pickers and stays visible on the activities that have it, which can still be saved. An unused entry is deleted.
-5. **Stable codes.** Fixtures, the seed and the MS Learn import refer to entries by `code`, never by id or name. A code does not change when an entry is renamed.
+5. **Stable codes.** Fixtures and the seed refer to entries by `code`, never by id or name. A code does not change when an entry is renamed.
 6. **Starting platform list:** Microsoft Learn, ISC2, ISACA, PMI, CompTIA, Coursera, Udemy and Pluralsight, without content types. It lives in one place in code (`backend/domain/providers.py`). The mock repository reads it directly; migration 0006 inserts a frozen copy, so real deployments get it without the demo seed.
 7. **Isolation.** RLS is still off, so the service layer enforces it. A caller sees platform entries, their tenant's entries and their own. Anything else is a 404, and saving an activity with a provider the caller cannot see is rejected.
 8. **Links** must be `http` or `https`.

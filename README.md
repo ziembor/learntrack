@@ -368,7 +368,7 @@ These wait on the project owner. The [ADR register](docs/ADRs/README.md#open-que
 | Question | Why it matters | Where |
 |---|---|---|
 | Confirm the ISC2 placeholder numbers (cycle totals 120/15, Group A minimum 90/15, caps: books 5, magazine articles 2, whitepapers 1) against the current ISC2 CPE handbook. The ISACA (45 USD) and PMI (60 USD) fees are unverified suggestions too. | The requirements don't state these values, but CPE validation and cycle progress use them. | [ADR-07](docs/ADRs/ADR_07_Configurable_CPE_Rule_Profiles.md), `backend/domain/cpe_rules.py` |
-| Provide a public MS Learn transcript share link and a sample PDF course catalog. | Phase 4 slice B (real MS Learn sync, catalog parsing) is waiting for them; nothing is built against invented formats. Until then, the transcript import uses a sample file. | [ADR-17](docs/ADRs/ADR_17_Phase_4_PostgreSQL_Job_Queue.md) |
+| Provide a sample PDF course catalog. | Catalog parsing (phase 4 slice B) is waiting for it; nothing is built against invented formats. | [ADR-17](docs/ADRs/ADR_17_Phase_4_PostgreSQL_Job_Queue.md) |
 | Sign in once against a real Microsoft Entra tenant. | The Entra setup and the `xms_edov` rule are verified only with the mock provider. Needs a tenant where you can register an app. | [docs/ENTRA.md](docs/ENTRA.md), step 7c; [ADR-19](docs/ADRs/ADR_19_Phase_6_Container_Stack_And_Operations.md) |
 
 ## Layout

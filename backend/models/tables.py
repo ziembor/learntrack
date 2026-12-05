@@ -166,6 +166,8 @@ class Credential(Base):
     expires: Mapped[date | None] = mapped_column(Date)
     source: Mapped[str] = mapped_column(String(32), server_default="manual")
     badge_url: Mapped[str] = mapped_column(Text, server_default="")
+    # Exams shown on the card, from the transcript import: [{"code", "title", "passed"}].
+    exams: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
 
 
 class PassedExam(Base):

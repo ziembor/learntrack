@@ -15,6 +15,7 @@ from app_ui.data.credentials_view import (
     validity_used,
 )
 from app_ui.data.repository import get_repo
+from backend.domain.mslearn_transcript import MAX_CHARS
 
 repo = get_repo()
 today = repo.today
@@ -34,97 +35,54 @@ def _d(v: str | None) -> date | None:
 # ---- dialogs ------------------------------------------------------------------
 @st.dialog("Import from Microsoft Learn", width="large")
 def import_dialog() -> None:
-    st.text_input("Public transcript link", value="https://learn.microsoft.com/users/demo/transcript/demo-share-id",
-                  disabled=True, help="Prototype: a sample transcript is used. The real sync runs in the background.")
-    preview = repo.preview_transcript_import()
-    new, upd, same, acts = (preview["new_credentials"], preview["updated_credentials"],
-                            preview["unchanged_credentials"], preview["new_activities"])
+    st.markdown("1. Open your transcript on [Microsoft Learn](https://learn.microsoft.com/users/me/transcript) "
+                "in English.\n2. Choose **Show more** under any shortened table.\n"
+                "3. Select all (Ctrl+A), copy (Ctrl+C) and paste below.")
+    text = st.text_area("Transcript text", height=200, max_chars=MAX_CHARS, key="ms_transcript",
+                        help="Only the “Active certifications” and “Passed exams” tables are read.")
+    st.button("Preview", icon=":material/search:")  # leaving the text box is what submits it
+    if not text.strip():
+        return
+    try:
+        preview = repo.preview_transcript_import(text)
+    except ValueError as exc:
+        st.error(str(exc), icon=":material/error:")
+        return
+    new, upd, same = (preview["new_credentials"], preview["updated_credentials"], preview["unchanged_credentials"])
+    exams, unmatched = preview["new_exams"], preview["unmatched_exams"]
     m = st.columns(4)
     m[0].metric("New", len(new))
     m[1].metric("Updated", len(upd))
     m[2].metric("Unchanged", len(same))
-    m[3].metric("Modules / paths", len(acts))
+    m[3].metric("New passed exams", len(exams))
     if new:
         st.markdown("**Will be added**")
         for c in new:
-            st.markdown(f"- {badge(c['kind'], 'blue')} **{c['name']}** · earned {c['earned']}"
-                        + (f" · expires {c['expires']}" if c.get("expires") else ""))
+            codes = ", ".join(e["code"] for e in c["exams"])
+            st.markdown(f"- **{c['name']}** · earned {c['earned']}"
+                        + (f" · expires {c['expires']}" if c.get("expires") else "")
+                        + (f" · exam {codes}" if codes else ""))
     if upd:
         st.markdown("**Will be updated**")
         for c in upd:
-            diffs = ", ".join(f"{k}: {old or '—'} → **{new_v or '—'}**" for k, (old, new_v) in c["changes"].items())
-            st.markdown(f"- **{c['cert_id']}** — {diffs}")
-    if acts:
-        with st.expander(f"{len(acts)} completed modules and learning paths will be added to your roadmap as done"):
-            for a in acts:
-                st.markdown(f"- {a['title']} · {a['duration_minutes']} min · completed {a['completed']}")
-    if not (new or upd or acts):
+            diffs = ", ".join(
+                f"exams: **{', '.join(e['code'] for e in value)}**" if k == "exams"
+                else f"{k}: {old or '—'} → **{value or '—'}**"
+                for k, (old, value) in c["changes"].items()
+            )
+            st.markdown(f"- **{c['name']}** — {diffs}")
+    if unmatched:
+        with st.expander(f"{len(unmatched)} passed exams belong to no active certification (kept as passed exams)"):
+            for e in unmatched:
+                st.markdown(f"- **{e['code']}** {e['title']} · passed {e['passed']}")
+    if not (new or upd or exams):
         st.success("Everything is already up to date.")
         return
     if st.button("Import", type="primary"):
-        result = repo.apply_import(preview)
-        st.toast(f"Imported: {result['added']} new, {result['updated']} updated, {result['activities']} activities",
+        result = repo.apply_import(text)
+        st.toast(f"Imported: {result['added']} new, {result['updated']} updated, {result['exams']} passed exams",
                  icon="✅")
         st.rerun()
-
-
-def _credential_form(existing: dict | None) -> None:
-    c = existing or {}
-    with st.form(f"cred_{c.get('id', 'new')}", border=False):
-        c1, c2 = st.columns([1, 2])
-        cert_id = c1.text_input("Short name / code *", value=c.get("cert_id", ""), placeholder="e.g. CISSP, AZ-500")
-        name = c2.text_input("Full name *", value=c.get("name", ""),
-                             placeholder="e.g. Certified Information Systems Security Professional")
-        c1, c2, c3 = st.columns(3)
-        issuer_opts = ISSUERS if c.get("issuer") in ISSUERS or not c else [*ISSUERS, c["issuer"]]
-        issuer = c1.selectbox("Issuer", issuer_opts, index=issuer_opts.index(c.get("issuer", "ISC2")))
-        kinds = ["certification", "applied-skill"]
-        kind = c2.selectbox("Kind", kinds, index=kinds.index(c.get("kind", "certification")))
-        number = c3.text_input("Credential number", value=c.get("credential_number") or "")
-        c1, c2 = st.columns(2)
-        earned = c1.date_input("Earned", value=_d(c.get("earned")), format="YYYY-MM-DD")
-        expires = c2.date_input("Expires", value=_d(c.get("expires")), format="YYYY-MM-DD",
-                                help="Leave empty if it does not expire.")
-        badge_url = st.text_input("Badge or verification link", value=c.get("badge_url") or "",
-                                  placeholder="https://www.credly.com/badges/…")
-        saved = st.form_submit_button("Save changes" if existing else "Add credential", type="primary")
-    if saved:
-        if not cert_id.strip() or not name.strip():
-            st.error("Short name and full name are required.")
-            return
-        if earned and expires and expires <= earned:
-            st.error("The expiry date must be after the date earned.")
-            return
-        if badge_url.strip() and not badge_url.strip().startswith(("https://", "http://")):
-            st.error("The badge link must start with https://")
-            return
-        fields = {"cert_id": cert_id.strip(), "name": name.strip(), "issuer": issuer, "kind": kind,
-                  "credential_number": number.strip(), "earned": earned.isoformat() if earned else None,
-                  "expires": expires.isoformat() if expires else None, "badge_url": badge_url.strip()}
-        if existing:
-            repo.update_credential(existing["id"], **fields)
-        else:
-            repo.add_credential(fields | {"source": "manual"})
-        st.toast(f"{'Saved' if existing else 'Added'} {cert_id.strip()}", icon="✅")
-        st.rerun()
-    if existing:
-        with st.expander("Remove this credential"):
-            st.caption("Removes it from your list. Roadmap items and CPE claims are kept."
-                       + (" It will come back on the next MS Learn import." if c.get("source") == "mslearn" else ""))
-            if st.button("Remove", icon=":material/delete:", key=f"cdel_{existing['id']}"):
-                repo.delete_credential(existing["id"])
-                st.toast(f"Removed {existing['cert_id']}", icon="🗑️")
-                st.rerun()
-
-
-@st.dialog("Add credential", width="large")
-def add_dialog() -> None:
-    _credential_form(None)
-
-
-@st.dialog("Edit credential", width="large")
-def edit_dialog(c: dict) -> None:
-    _credential_form(c)
 
 
 # ---- data ---------------------------------------------------------------------
@@ -150,7 +108,7 @@ st.caption("Certifications and applied skills you hold, and what keeps each one 
 b1, b2, _ = st.columns([1.2, 2, 3.4])
 if b1.button("Add credential", icon=":material/add:", type="primary", width="stretch"):
     add_dialog()
-if b2.button("Import MS Learn transcript", icon=":material/sync:", width="stretch"):
+if b2.button("Import MS Learn transcript", icon=":material/content_paste:", width="stretch"):
     import_dialog()
 
 if not creds:
@@ -285,6 +243,10 @@ def card(c: dict) -> None:
                     st.rerun()
         elif state == "expired":
             st.markdown(":red[:material/error:] Expired. Plan a retake on the roadmap or remove it.")
+
+        if c.get("exams"):
+            st.caption("Exams: " + " · ".join(
+                f"**{e['code']}** {e['title']} ({_d(e['passed']):%d %b %Y})" for e in c["exams"]))
 
         meta = []
         if c.get("credential_number"):
