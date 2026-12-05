@@ -18,6 +18,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     Numeric,
@@ -43,7 +44,8 @@ def _pk() -> Mapped[uuid.UUID]:
 
 
 def _tenant() -> Mapped[uuid.UUID]:
-    return mapped_column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    # No single-column index here: the migrations create (tenant_id, id) indexes where they are wanted, declared per table.
+    return mapped_column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
 
 
 def _user() -> Mapped[uuid.UUID]:
@@ -62,6 +64,10 @@ class Tenant(Base):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        Index("ix_users_tenant", "tenant_id", "id"),
+        UniqueConstraint("oidc_issuer", "oidc_subject", name="users_oidc_identity_key"),
+    )
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     dev_login: Mapped[str | None] = mapped_column(String(64), unique=True)
@@ -87,6 +93,14 @@ class LearningProvider(Base):
     """A "learning source" (ADR-20). Platform rows have no tenant, so every query must filter by scope."""
 
     __tablename__ = "learning_providers"
+    # NULLS NOT DISTINCT: the platform list (no tenant, no user) is unique too (migration 0006).
+    __table_args__ = (
+        Index("learning_providers_code_key", "tenant_id", "user_id", "code", unique=True,
+              postgresql_nulls_not_distinct=True),
+        Index("learning_providers_name_key", "tenant_id", "user_id", text("lower(name)"), unique=True,
+              postgresql_nulls_not_distinct=True),
+        Index("learning_providers_user_idx", "user_id"),
+    )
     id: Mapped[uuid.UUID] = _pk()
     scope: Mapped[str] = mapped_column(String(16))
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -102,6 +116,10 @@ class LearningProvider(Base):
 
 class LearningActivity(Base):
     __tablename__ = "learning_activities"
+    __table_args__ = (
+        Index("ix_activities_tenant", "tenant_id", "id"),
+        Index("learning_activities_provider_idx", "provider_id"),
+    )
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
@@ -135,7 +153,7 @@ class LearningActivity(Base):
 
 class Credential(Base):
     __tablename__ = "credentials"
-    __table_args__ = (UniqueConstraint("user_id", "cert_id"),)
+    __table_args__ = (UniqueConstraint("user_id", "cert_id"), Index("ix_credentials_tenant", "tenant_id", "id"))
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
@@ -152,7 +170,7 @@ class Credential(Base):
 
 class PassedExam(Base):
     __tablename__ = "passed_exams"
-    __table_args__ = (UniqueConstraint("user_id", "exam_code"),)
+    __table_args__ = (UniqueConstraint("user_id", "exam_code"), Index("ix_passed_exams_tenant", "tenant_id", "id"))
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
@@ -161,7 +179,7 @@ class PassedExam(Base):
 
 class CpeCycle(Base):
     __tablename__ = "cpe_cycles"
-    __table_args__ = (UniqueConstraint("user_id", "credential"),)
+    __table_args__ = (UniqueConstraint("user_id", "credential"), Index("ix_cpe_cycles_tenant", "tenant_id", "id"))
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
@@ -178,6 +196,7 @@ class CpeCycle(Base):
 
 class CpeEntry(Base):
     __tablename__ = "cpe_entries"
+    __table_args__ = (Index("ix_cpe_entries_tenant", "tenant_id", "id"),)
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
@@ -206,6 +225,7 @@ class EvidenceBlob(Base):
 
 class EvidenceFile(Base):
     __tablename__ = "evidence_files"
+    __table_args__ = (Index("ix_evidence_files_tenant", "tenant_id", "id"), Index("ix_evidence_files_entry", "entry_id"))
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("cpe_entries.id", ondelete="CASCADE"))
@@ -253,6 +273,7 @@ class AuditEvent(Base):
     """Append-only (a trigger rejects UPDATE/DELETE). No foreign keys: the trail outlives its subjects."""
 
     __tablename__ = "audit_events"
+    __table_args__ = (Index("audit_events_tenant_idx", "tenant_id", text("created_at DESC")),)
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
@@ -281,7 +302,11 @@ class AuthSession(Base):
     """A signed-in browser. Only sha256(session id) is stored; IdP tokens are AES-256-GCM ciphertext."""
 
     __tablename__ = "auth_sessions"
-    __table_args__ = {"prefixes": ["UNLOGGED"]}
+    __table_args__ = (
+        Index("auth_sessions_user_idx", "user_id"),
+        Index("auth_sessions_expires_idx", "expires_at"),
+        {"prefixes": ["UNLOGGED"]},
+    )
     id: Mapped[uuid.UUID] = _pk()
     sid_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     user_id: Mapped[uuid.UUID] = _user()
@@ -296,6 +321,11 @@ class BackgroundJob(Base):
     """A unit of background work (ADR-17). Claimed with FOR UPDATE SKIP LOCKED; see backend/jobs/queue.py."""
 
     __tablename__ = "background_jobs"
+    __table_args__ = (
+        Index("background_jobs_due_idx", "run_at", postgresql_where=text("status IN ('queued', 'failed')")),
+        Index("background_jobs_lease_idx", "locked_until", postgresql_where=text("status = 'running'")),
+        Index("background_jobs_user_idx", "user_id", text("created_at DESC")),
+    )
     id: Mapped[uuid.UUID] = _pk()
     kind: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
@@ -317,6 +347,11 @@ class BackgroundJob(Base):
 
 class Notification(Base):
     __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "kind", "ref_id", "threshold", name="notifications_once",
+                         postgresql_nulls_not_distinct=True),
+        Index("notifications_user_idx", "user_id", text("created_at DESC")),
+    )
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
