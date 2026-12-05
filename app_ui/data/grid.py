@@ -16,7 +16,7 @@ LABEL_TO_PRIORITY = {v: k for k, v in PRIORITY_LABELS.items()}
 DATE_COLS = ("start_date", "end_date", "exam_date")
 COLUMNS = ["id", "code", "title", "activity_type", "status", "priority", "delivery_method", "level",
            "knowledge_area", "start_date", "end_date", "exam_date", "duration_minutes", "actual_minutes", "cost_amount",
-           "cost_currency", "funding_source", "pathway", "comment"]
+           "cost_currency", "funding_source", "provider_id", "pathway", "comment"]
 
 
 def _clean(v: Any) -> Any:
@@ -73,12 +73,12 @@ def frame_to_records(df: pd.DataFrame) -> list[dict]:
 # ---- change review ------------------------------------------------------------------
 COMPARED = ["code", "title", "activity_type", "status", "priority", "delivery_method", "level", "knowledge_area",
             "start_date", "end_date", "exam_date", "duration_minutes", "actual_minutes", "cost_amount",
-            "cost_currency", "funding_source", "pathway", "comment"]
+            "cost_currency", "funding_source", "provider_id", "pathway", "comment"]
 FIELD_LABELS = {"code": "Code", "title": "Title", "activity_type": "Type", "status": "Status", "priority": "Priority",
                 "delivery_method": "Delivery", "level": "Level", "knowledge_area": "Area", "start_date": "Start",
                 "end_date": "End", "exam_date": "Exam", "duration_minutes": "Expected h", "actual_minutes": "Real h",
                 "cost_amount": "Cost", "cost_currency": "Currency", "funding_source": "Funded by",
-                "pathway": "Pathway", "comment": "Comment"}
+                "provider_id": "Source", "pathway": "Pathway", "comment": "Comment"}
 
 
 @dataclass
@@ -126,8 +126,11 @@ def _blank(row: dict) -> bool:
     return all(_clean(v) in (None, "") for k, v in row.items() if k not in ("priority", "status", "hours", "activity_type", "cost_currency"))  # defaults
 
 
-def grid_changes(original: list[dict], edited: pd.DataFrame) -> GridChanges:
-    """Compare the editor's frame with the activities it was built from: only real changes, plus problems."""
+def grid_changes(original: list[dict], edited: pd.DataFrame, archived: frozenset[str] = frozenset()) -> GridChanges:
+    """Compare the editor's frame with the activities it was built from: only real changes, plus problems.
+
+    *archived* holds learning source ids that may stay on a row but cannot be newly picked.
+    """
     by_id = {a["id"]: a for a in original}
     before = {r["id"]: r for r in frame_to_records(activities_to_frame(original))}
     out = GridChanges()
@@ -146,6 +149,8 @@ def grid_changes(original: list[dict], edited: pd.DataFrame) -> GridChanges:
             if diff:
                 out.changed.append((by_id[rid], diff))
                 out.errors.extend(_row_problems(rec, name))
+                if diff.get("provider_id") in archived:
+                    out.errors.append(f"{name}: that learning source is archived. Pick another one.")
         elif _blank(row):
             continue  # an empty row the editor added; ignore it
         elif not title:
@@ -155,6 +160,8 @@ def grid_changes(original: list[dict], edited: pd.DataFrame) -> GridChanges:
             rec["id"] = None
             out.added.append(rec)
             out.errors.extend(_row_problems(rec, f"New “{title}”"))
+            if rec.get("provider_id") in archived:
+                out.errors.append(f"New “{title}”: that learning source is archived. Pick another one.")
     out.deleted = [a for a in original if a["id"] not in seen]
     return out
 
@@ -173,9 +180,15 @@ def _show(field_name: str, v: Any) -> str:
     return str(v)
 
 
-def describe_change(original: dict, fields: dict) -> str:
-    """One line per edited item, e.g. "Status: planned → paid · Real h: — → 2 h"."""
-    return " · ".join(f"{FIELD_LABELS.get(k, k)}: {_show(k, original.get(k))} → {_show(k, v)}"
+def describe_change(original: dict, fields: dict, sources: dict[str, str] | None = None) -> str:
+    """One line per edited item, e.g. "Status: planned → paid · Real h: — → 2 h".
+
+    *sources* maps learning source ids to names.
+    """
+    def show(k: str, v: Any) -> str:
+        return (sources or {}).get(v, _show(k, v)) if k == "provider_id" else _show(k, v)
+
+    return " · ".join(f"{FIELD_LABELS.get(k, k)}: {show(k, original.get(k))} → {show(k, v)}"
                       for k, v in fields.items())
 
 

@@ -31,6 +31,7 @@ This folder records every architectural and direction-setting decision for Learn
 | [ADR-17](ADR_17_Phase_4_PostgreSQL_Job_Queue.md) | Phase 4: PostgreSQL job queue, worker and scheduler (FX sync, expiry alerts, maintenance) | Accepted (slice A; MS Learn and PDF catalog open) | 2026-11-29 | Architecture | Records ADR-13 PG19 checks: ON CONFLICT DO SELECT and REPACK (CONCURRENTLY) verified, with limits |
 | [ADR-18](ADR_18_Phase_5_Corporate_Tenants_And_Roles.md) | Phase 5: corporate tenants, four roles, team views and an append-only audit log | Accepted (app-level isolation; RLS still open) | 2026-11-29; amended 2026-11-30 | Security / Scope | Lifts ADR-04 deferral of FR-1 corporate roles; extends ADR-16 first sign-in. *Amended 2026-11-30:* Entra's `xms_edov` claim counts as a verified email (with an `email` claim), so Entra users can join organisations and be Platform Admin |
 | [ADR-19](ADR_19_Phase_6_Container_Stack_And_Operations.md) | Phase 6: nine-container stack, least-privilege roles, pgbouncer and encrypted incremental backups | Accepted (WAL streaming, real TLS and a real Entra tenant test open) | 2026-11-29; amended 2026-11-30 | Operations / Security | Closes ADR-13 PG19 checks (lz4, io_method, virtual generated columns, plan advice). *Amended 2026-11-30:* opt-in mock OpenID provider in the stack (profile `oidc`, `http://oidc.localhost:8090`); Microsoft Entra ID setup as the real provider ([docs/ENTRA.md](../ENTRA.md): single tenant, Web client with a secret, optional claims `email` and `xms_edov`), with the ADR-18 amendment |
+| [ADR-20](ADR_20_Learning_Sources.md) | Learning sources: provider lists for the platform, each tenant and each learner, in one scoped table | Accepted (visibility and platform audit open) | 2026-12-05 | Domain / Data | Adds the first part of the FR-1 global catalog |
 
 ## Open questions (not yet decided)
 
@@ -39,6 +40,7 @@ This folder records every architectural and direction-setting decision for Learn
 | ADR-07 | Confirm the ISC2 placeholder numbers (cycle totals 120/15, Group A minimum 90/15, caps: books 5, magazine articles 2, whitepapers 1) against the current ISC2 CPE handbook. The ISACA (45 USD) and PMI (60 USD) fee amounts are unverified suggestions too. | Project owner |
 | ADR-17 | Slice B needs real inputs: a public MS Learn transcript share link, to learn the response format, and a sample PDF course catalog, whose layout the requirements don't describe. Nothing is built against invented formats. | Project owner |
 | ADR-19 | Sign in once against a real Microsoft Entra tenant (`docs/ENTRA.md`, step 7c). Everything up to that point was verified with the mock provider. Needs a tenant where you can register an app. | Project owner |
+| ADR-20 | Learning sources: is it acceptable that Managers see the names of a member's own sources; where are platform list changes audited? | Project owner |
 
 ### Resolved
 

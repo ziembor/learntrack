@@ -10,6 +10,7 @@ from decimal import Decimal
 import pytest
 
 from app_ui.data.mock_repo import MockRepository
+from backend.domain.providers import PLATFORM_PROVIDERS
 from tests.conftest import TODAY
 
 
@@ -65,6 +66,32 @@ def test_activity_crud(repo):
 def test_unknown_activity_update_fails(repo):
     with pytest.raises(KeyError):
         repo.upsert_activity({"id": "00000000-0000-7000-8000-000000000000", "status": "done"})
+
+
+def test_learning_sources_on_activities(repo):
+    sources = {p["code"]: p for p in repo.list_providers() if p["scope"] == "platform"}
+    assert {code for code, _name, _url in PLATFORM_PROVIDERS} <= set(sources)
+    isc2 = sources["isc2"]["id"]
+    created = repo.upsert_activity({"title": "Sourced", "code": "SRC", "activity_type": "course", "status": "planned",
+                                    "provider_id": isc2})
+    assert created["provider_id"] == isc2
+    repo.upsert_activity({"id": created["id"], "status": "paid"})  # a partial update keeps the source
+    assert by_title(repo.list_activities(), "Sourced")["provider_id"] == isc2
+    for unknown in ("00000000-0000-7000-8000-000000000000", "not-an-id"):
+        with pytest.raises(KeyError):
+            repo.upsert_activity({"id": created["id"], "provider_id": unknown})
+    repo.upsert_activity({"id": created["id"], "provider_id": None})
+    assert by_title(repo.list_activities(), "Sourced")["provider_id"] is None
+    assert repo.upsert_activity({"title": "Unsourced", "code": "NS", "activity_type": "course",
+                                 "status": "planned"}).get("provider_id") is None
+
+
+def test_transcript_import_sets_the_learning_source(repo):
+    mslearn = next(p["id"] for p in repo.list_providers() if p["code"] == "mslearn" and p["scope"] == "platform")
+    before = {a["id"] for a in repo.list_activities()}
+    repo.apply_import(repo.preview_transcript_import())
+    imported = [a for a in repo.list_activities() if a["id"] not in before]
+    assert len(imported) == 4 and all(a["provider_id"] == mslearn for a in imported)
 
 
 def test_credential_edit_and_delete(repo):

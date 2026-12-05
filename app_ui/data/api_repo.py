@@ -99,6 +99,9 @@ class ApiRepository:
         self._send("POST", "/dev/reset")
 
     # ---- roadmap ----------------------------------------------------------------
+    def list_providers(self) -> list[Record]:
+        return self._get("/providers")
+
     def list_activities(self) -> list[Record]:
         return self._get("/activities")
 

@@ -12,6 +12,7 @@ from backend.models.tables import (  # noqa: F401
     EvidenceFile,
     FxRate,
     LearningActivity,
+    LearningProvider,
     Notification,
     PassedExam,
     Tenant,

@@ -83,6 +83,23 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
+class LearningProvider(Base):
+    """A "learning source" (ADR-20). Platform rows have no tenant, so every query must filter by scope."""
+
+    __tablename__ = "learning_providers"
+    id: Mapped[uuid.UUID] = _pk()
+    scope: Mapped[str] = mapped_column(String(16))
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    code: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    archived: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
 class LearningActivity(Base):
     __tablename__ = "learning_activities"
     id: Mapped[uuid.UUID] = _pk()
@@ -105,6 +122,8 @@ class LearningActivity(Base):
     cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     cost_currency: Mapped[str | None] = mapped_column(CHAR(3))
     funding_source: Mapped[str | None] = mapped_column(Text)
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("learning_providers.id"))
     pathway: Mapped[str | None] = mapped_column(Text)
     comment: Mapped[str | None] = mapped_column(Text)  # free-text note (migration 0002)
     start_date: Mapped[date | None] = mapped_column(Date)

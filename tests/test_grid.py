@@ -82,6 +82,20 @@ def test_grid_new_rows_and_checks():
     assert len(ch.errors) == 2  # the editor's empty row is ignored
 
 
+def test_grid_learning_source_changes():
+    from app_ui.data.grid import describe_change, grid_changes
+    acts = [dict(a) | {"provider_id": None} for a in ALEX[:2]]
+    acts[1]["provider_id"] = "old"
+    df = activities_to_frame(acts)
+    assert not grid_changes(acts, df, frozenset({"old"})).dirty  # an archived source may stay where it is
+    df.loc[0, "provider_id"] = "old"
+    df.loc[1, "provider_id"] = None
+    ch = grid_changes(acts, df, frozenset({"old"}))
+    assert [fields for _, fields in ch.changed] == [{"provider_id": "old"}, {"provider_id": None}]
+    assert len(ch.errors) == 1 and "archived" in ch.errors[0]
+    assert describe_change(acts[0], {"provider_id": "old"}, {"old": "Old school"}) == "Source: — → Old school"
+
+
 def test_grid_fingerprint_follows_data():
     from app_ui.data.grid import grid_fingerprint
     acts = [dict(a) for a in ALEX[:3]]
