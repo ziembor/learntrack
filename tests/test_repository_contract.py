@@ -12,6 +12,7 @@ import pytest
 from app_ui.data.mock_repo import MockRepository
 from backend.domain.providers import PLATFORM_PROVIDERS
 from tests.conftest import TODAY
+from tests.mslearn_sample import SAMPLE
 
 
 @pytest.fixture(params=["mock", "api"])
@@ -86,14 +87,6 @@ def test_learning_sources_on_activities(repo):
                                  "status": "planned"}).get("provider_id") is None
 
 
-def test_transcript_import_sets_the_learning_source(repo):
-    mslearn = next(p["id"] for p in repo.list_providers() if p["code"] == "mslearn" and p["scope"] == "platform")
-    before = {a["id"] for a in repo.list_activities()}
-    repo.apply_import(repo.preview_transcript_import())
-    imported = [a for a in repo.list_activities() if a["id"] not in before]
-    assert len(imported) == 4 and all(a["provider_id"] == mslearn for a in imported)
-
-
 def test_credential_edit_and_delete(repo):
     cissp = next(c for c in repo.list_credentials() if c["cert_id"] == "CISSP")
     updated = repo.update_credential(cissp["id"], credential_number="NEW-42", badge_url="https://example.org/b")
@@ -109,14 +102,21 @@ def test_credential_edit_and_delete(repo):
 
 
 def test_transcript_import(repo):
-    preview = repo.preview_transcript_import()
-    assert {c["cert_id"] for c in preview["new_credentials"]} == {"SC-200", "AS-SENTINEL"}
+    activities = len(repo.list_activities())
+    preview = repo.preview_transcript_import(SAMPLE)
+    assert {c["cert_id"] for c in preview["new_credentials"]} == {"SC-200", "AAA111-000003"}
     assert [c["cert_id"] for c in preview["updated_credentials"]] == ["AZ-500"]
-    assert repo.apply_import(preview) == {"added": 2, "updated": 1, "activities": 4}
+    assert [e["code"] for e in preview["unmatched_exams"]] == ["058"]
+    assert repo.apply_import(SAMPLE) == {"added": 2, "updated": 1, "exams": len(preview["new_exams"])}
     creds = {c["cert_id"]: c for c in repo.list_credentials()}
     assert creds["AZ-500"]["expires"] == "2027-12-20"
-    after = repo.preview_transcript_import()
-    assert after["new_credentials"] == [] and after["updated_credentials"] == [] and after["new_activities"] == []
+    assert [e["code"] for e in creds["SC-200"]["exams"]] == ["SC-200"]
+    assert [e["code"] for e in creds["AZ-500"]["exams"]] == ["AZ-500"]
+    after = repo.preview_transcript_import(SAMPLE)
+    assert after["new_credentials"] == [] and after["updated_credentials"] == [] and after["new_exams"] == []
+    assert len(repo.list_activities()) == activities  # modules are not imported
+    with pytest.raises(ValueError, match="was not found"):
+        repo.preview_transcript_import("not a transcript")
     # SC-200 now counts as passed: claiming it again is blocked
     bad = repo.validate_cpe({"title": "SC-200", "category": "exam", "group": "A", "credits": 5,
                              "activity_date": "2026-11-01", "credential": "CISSP", "exam_code": "SC-200"})

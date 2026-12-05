@@ -20,6 +20,7 @@ from backend import fixtures
 from backend.domain import team
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import ValidationResult
+from backend.domain.mslearn_transcript import parse_transcript
 from backend.domain.providers import clean_provider, code_for
 from backend.jobs import queue
 from backend.models import (
@@ -45,7 +46,7 @@ ACTIVITY_FIELDS = (
     "duration_minutes", "actual_minutes", "cost_amount", "cost_currency", "funding_source", "pathway", "comment",
     "start_date", "end_date", "exam_date", "provider_id",
 )
-CREDENTIAL_FIELDS = ("cert_id", "name", "issuer", "kind", "credential_number", "earned", "expires", "source", "badge_url")
+CREDENTIAL_FIELDS = ("cert_id", "name", "issuer", "kind", "credential_number", "earned", "expires", "source", "badge_url", "exams")
 DATE_FIELDS = {"start_date", "end_date", "exam_date", "earned", "expires"}
 
 
@@ -338,32 +339,27 @@ class WorkspaceStore:
     async def passed_exams(self) -> list[str]:
         return list(await self.s.scalars(select(PassedExam.exam_code).where(PassedExam.user_id == self.user.id)))
 
-    async def preview_transcript_import(self) -> Record:
+    async def preview_transcript_import(self, text: str) -> Record:
         return ws.transcript_preview(
-            await self.list_credentials(), await self.list_activities(), fixtures.transcript_sample()
+            await self.list_credentials(), await self.passed_exams(), parse_transcript(text)
         )
 
-    async def apply_import(self) -> Record:
+    async def apply_import(self, text: str) -> Record:
         # Recompute server-side; never trust a client-supplied diff.
-        preview = await self.preview_transcript_import()
-        passed = set(await self.passed_exams())
+        preview = await self.preview_transcript_import(text)
         for c in preview["new_credentials"]:
             await self.add_credential(ws.credential_from_import(c))
-            if c["kind"] == "certification" and c["cert_id"] not in passed:
-                self.s.add(PassedExam(tenant_id=self.tenant.id, user_id=self.user.id, exam_code=c["cert_id"]))
         for c in preview["updated_credentials"]:
             row = await self.s.scalar(self._scope(Credential).where(Credential.cert_id == c["cert_id"]))
             for k, (_old, new) in c["changes"].items():
                 setattr(row, k, _coerce(k, new))
-        for m in preview["new_activities"]:
-            activity = ws.activity_from_import(m)
-            activity["provider_id"] = await self._platform_provider_id(ws.IMPORT_PROVIDER_CODE)
-            await self.upsert_activity(activity)
+        for e in preview["new_exams"]:
+            self.s.add(PassedExam(tenant_id=self.tenant.id, user_id=self.user.id, exam_code=e["code"]))
         await self.s.flush()
         return {
             "added": len(preview["new_credentials"]),
             "updated": len(preview["updated_credentials"]),
-            "activities": len(preview["new_activities"]),
+            "exams": len(preview["new_exams"]),
         }
 
     # ---- CPE ----------------------------------------------------------------

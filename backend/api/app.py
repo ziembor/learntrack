@@ -25,6 +25,7 @@ from backend.api.schemas import (
     ProfilePatch,
     ProviderIn,
     ProviderPatch,
+    TranscriptIn,
 )
 from backend.auth.crypto import TokenCipher
 from backend.auth.oidc import OidcClient
@@ -207,13 +208,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def delete_credential(credential_id: str, store: Store) -> None:
         await store.delete_credential(credential_id)
 
-    @app.get(f"{API}/imports/mslearn/preview")
-    async def import_preview(store: Store) -> dict[str, Any]:
-        return await store.preview_transcript_import()
+    @app.post(f"{API}/imports/mslearn/preview")
+    async def import_preview(body: TranscriptIn, store: Store) -> dict[str, Any]:
+        return await store.preview_transcript_import(body.text)
 
     @app.post(f"{API}/imports/mslearn/apply")
-    async def import_apply(store: Store) -> dict[str, Any]:
-        return await store.apply_import()
+    async def import_apply(body: TranscriptIn, store: Store) -> dict[str, Any]:
+        return await store.apply_import(body.text)
 
     # ---- CPE ------------------------------------------------------------------
     @app.get(f"{API}/cycles")

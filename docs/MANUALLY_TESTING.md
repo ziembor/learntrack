@@ -39,7 +39,8 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 ## 4. Credentials
 
 - [ ] Cards under **Your credentials**, and the **Renewal timeline** chart.
-- [ ] **Import from Microsoft Learn** → a preview of new and changed credentials → **Import** → new cards appear; expiring ones show up under Dashboard → **Needs attention**.
+- [ ] **Import MS Learn transcript** → paste your transcript page (Ctrl+A, Ctrl+C on Microsoft Learn, in English) → **Preview** lists new and changed certifications with their exams → **Import** → cards show the exams. Paste it again → “Everything is already up to date”.
+- [ ] Paste unrelated text → an error says which table was not found; nothing is imported.
 - [ ] **Add credential** → fill name, issuer, dates → saved card. Edit it → **Save changes**; **Remove** deletes it.
 - [ ] On an expiring credential, **Add renewal to roadmap** → a new item appears on the Roadmap.
 

@@ -145,12 +145,12 @@ class ApiRepository:
     def delete_credential(self, credential_id: str) -> None:
         self._send("DELETE", f"/credentials/{credential_id}")
 
-    def preview_transcript_import(self) -> Record:
-        return self._get("/imports/mslearn/preview")
+    def preview_transcript_import(self, text: str) -> Record:
+        return self._send("POST", "/imports/mslearn/preview", json={"text": text}).json()
 
-    def apply_import(self, preview: Record) -> Record:
-        # The server recomputes the diff; the preview only drove the confirmation dialog.
-        return self._send("POST", "/imports/mslearn/apply").json()
+    def apply_import(self, text: str) -> Record:
+        # The server parses and diffs again; nothing computed here is trusted.
+        return self._send("POST", "/imports/mslearn/apply", json={"text": text}).json()
 
     # ---- CPE + evidence -------------------------------------------------------------
     def list_cycles(self) -> list[Record]:

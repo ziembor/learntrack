@@ -25,10 +25,6 @@ def persona(persona_id: str) -> dict[str, Any]:
     return load(f"personas/{persona_id}.json")
 
 
-def transcript_sample() -> dict[str, Any]:
-    return load("mslearn_transcript_sample.json")
-
-
 def fx_rates() -> dict[str, Any]:
     return load("fx_rates.json")
 

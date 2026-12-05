@@ -11,6 +11,7 @@ from app_ui.data.onboarding_view import GOAL_TYPES, STEPS, Answers, build_worksp
 from app_ui.data.settings_view import ISC2_AMF, ISC2_CERTS, new_isc2_cycle
 from backend.domain.cpe_rules import ISC2_PROFILE
 from backend.domain.enums import Currency
+from backend.domain.mslearn_transcript import MAX_CHARS
 
 CCYS = [c.value for c in Currency]
 GOAL_HINTS = {"exam": ("e.g. Microsoft Azure Security Engineer", "AZ-500"),
@@ -48,7 +49,7 @@ def _step_about(a: Answers, organisation: str | None = None) -> list[str]:
     return [] if a.name.strip() else ["Please tell us what to call you."]
 
 
-def _step_certs(a: Answers, today: date, transcript: dict[str, Any]) -> list[str]:
+def _step_certs(repo: Any, a: Answers, today: date) -> list[str]:
     st.markdown("#### Certifications you hold")
     st.markdown("**ISC2** · tracks your CPE credits and annual maintenance fee")
     have = {r["cert"]: r for r in a.isc2}
@@ -74,14 +75,22 @@ def _step_certs(a: Answers, today: date, transcript: dict[str, Any]) -> list[str
     a.isc2 = rows
 
     st.markdown("**Microsoft** · certifications, renewals and learning history")
-    n_cred, n_act = len(transcript["new_credentials"]), len(transcript["new_activities"])
-    a.import_ms = st.toggle("Import my Microsoft Learn transcript", value=a.import_ms,
-                            help="Prototype: a sample transcript is used. You can also do this later on the "
-                                 "Credentials page.", key="ob_ms")
-    if a.import_ms:
-        st.caption(f":material/sync: The sample transcript adds {n_cred} credentials and {n_act} learning items.")
+    a.transcript = st.text_area(
+        "Microsoft Learn transcript (optional)", value=a.transcript, height=140, max_chars=MAX_CHARS, key="ob_ms",
+        help="Open your transcript on Microsoft Learn in English, select all, copy and paste it here. You can also "
+             "do this later on the Credentials page.")
+    problems = []
+    if a.transcript.strip():
+        try:
+            preview = repo.preview_transcript_import(a.transcript)
+        except ValueError as exc:
+            problems = [str(exc)]
+            st.error(str(exc), icon=":material/error:")
+        else:
+            st.caption(f":material/sync: Adds {len(preview['new_credentials'])} certifications and "
+                       f"{len(preview['new_exams'])} passed exams.")
     st.caption("Other certifications can be added by hand on the Credentials page after setup.")
-    return isc2_problems(rows, today)
+    return isc2_problems(rows, today) + problems
 
 
 def _step_goal(a: Answers, today: date) -> list[str]:
@@ -108,7 +117,7 @@ def _step_goal(a: Answers, today: date) -> list[str]:
     return [] if g["title"].strip() else ["Give your goal a title, or switch the goal off."]
 
 
-def _step_review(a: Answers, transcript: dict[str, Any]) -> None:
+def _step_review(repo: Any, a: Answers) -> None:
     st.markdown("#### Ready to go")
     ws = build_workspace(a)
     lines = [f":material/person: **{a.name.strip()}**" + (f" · {a.headline.strip()}" if a.headline.strip() else ""),
@@ -116,10 +125,11 @@ def _step_review(a: Answers, transcript: dict[str, Any]) -> None:
     for c in ws["cycles"]:
         lines.append(f":material/verified: **{c['credential']}** CPE cycle {c['start']} – {c['end']} "
                      f"({c['membership']})")
-    if a.import_ms:
-        lines.append(f":material/sync: Microsoft Learn import: {len(transcript['new_credentials'])} credentials, "
-                     f"{len(transcript['new_activities'])} learning items")
-    if not ws["cycles"] and not a.import_ms:
+    if a.transcript.strip():
+        preview = repo.preview_transcript_import(a.transcript)
+        lines.append(f":material/sync: Microsoft Learn import: {len(preview['new_credentials'])} certifications, "
+                     f"{len(preview['new_exams'])} passed exams")
+    if not ws["cycles"] and not a.transcript.strip():
         lines.append(":gray[:material/info: No certifications yet. Add them any time on the Credentials page.]")
     for act in ws["activities"]:
         when = f" by {act['end_date']}" if act["end_date"] else ""
@@ -134,8 +144,8 @@ def _create(repo: Any, a: Answers) -> None:
         repo.add_cycle(c)
     for c in ws["credentials"]:
         repo.add_credential(c)
-    if a.import_ms:
-        repo.apply_import(repo.preview_transcript_import())
+    if a.transcript.strip():
+        repo.apply_import(a.transcript)
     for act in ws["activities"]:
         repo.upsert_activity(act)
     repo.update_profile(**ws["profile"])  # last: flips the app from the wizard to the dashboard
@@ -148,7 +158,6 @@ def render(repo: Any, profile: dict[str, Any], today: date, explore_persona: str
     a: Answers = st.session_state.setdefault(key, Answers(name=profile.get("display_name") or "",
                                                           base=profile.get("base_currency") or "EUR"))
     step: int = st.session_state.setdefault(f"{key}_step", 0)
-    transcript = repo.preview_transcript_import()
 
     main, side = st.columns([3, 1.25], gap="large")
     with main:
@@ -160,12 +169,12 @@ def render(repo: Any, profile: dict[str, Any], today: date, explore_persona: str
                 problems = _step_about(a, profile.get("tenant_name") if profile.get("tenant_kind") == "corporate"
                                         else None)
             elif step == 1:
-                problems = _step_certs(a, today, transcript)
+                problems = _step_certs(repo, a, today)
             elif step == 2:
                 problems = _step_goal(a, today)
             else:
                 problems = []
-                _step_review(a, transcript)
+                _step_review(repo, a)
             show = st.session_state.pop(f"{key}_tried", False)
             if show:
                 for p in problems:

@@ -19,7 +19,7 @@ class Answers:
     headline: str = ""
     base: str = "EUR"
     isc2: list[dict[str, Any]] = field(default_factory=list)  # {"cert", "membership", "start": date}
-    import_ms: bool = False
+    transcript: str = ""  # pasted Microsoft Learn transcript; empty means no import
     goal: dict[str, Any] | None = None  # {"type", "title", "code", "target": date|None, "hours": float}
 
 

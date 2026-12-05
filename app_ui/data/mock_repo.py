@@ -20,6 +20,7 @@ from backend import fixtures
 from backend.domain.alerts import expiry_notification
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import CycleProgress, ValidationResult
+from backend.domain.mslearn_transcript import parse_transcript
 from backend.domain.providers import remove_in_list, upsert_in_list
 
 Record = dict[str, Any]
@@ -142,6 +143,7 @@ class MockRepository(MockTeamMixin):
     def add_credential(self, credential: Record) -> Record:
         rec = dict(credential)
         rec["id"] = rec.get("id") or _new_id("c")
+        rec.setdefault("exams", [])
         self._s["credentials"].append(rec)
         return rec
 
@@ -157,24 +159,22 @@ class MockRepository(MockTeamMixin):
             raise KeyError(credential_id)
         self._s["credentials"] = [c for c in self._s["credentials"] if c["id"] != credential_id]
 
-    def preview_transcript_import(self) -> Record:
-        return ws.transcript_preview(self._s["credentials"], self._s["activities"], fixtures.transcript_sample())
+    def preview_transcript_import(self, text: str) -> Record:
+        return ws.transcript_preview(self._s["credentials"], self._s["passed_exams"], parse_transcript(text))
 
-    def apply_import(self, preview: Record) -> Record:
+    def apply_import(self, text: str) -> Record:
+        preview = self.preview_transcript_import(text)
         for c in preview["new_credentials"]:
             self.add_credential(ws.credential_from_import(c))
-            if c["kind"] == "certification" and c["cert_id"] not in self._s["passed_exams"]:
-                self._s["passed_exams"].append(c["cert_id"])
         for c in preview["updated_credentials"]:
             for have in self._s["credentials"]:
                 if have["cert_id"] == c["cert_id"]:
                     have.update({k: new for k, (_old, new) in c["changes"].items()})
-        for m in preview["new_activities"]:
-            self.upsert_activity(ws.activity_from_import(m) | {"provider_id": f"lp-{ws.IMPORT_PROVIDER_CODE}"})
+        self._s["passed_exams"].extend(e["code"] for e in preview["new_exams"])
         return {
             "added": len(preview["new_credentials"]),
             "updated": len(preview["updated_credentials"]),
-            "activities": len(preview["new_activities"]),
+            "exams": len(preview["new_exams"]),
         }
 
     # ---- CPE + evidence -----------------------------------------------------

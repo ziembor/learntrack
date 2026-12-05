@@ -19,7 +19,7 @@ from backend.domain.fx import normalize
 Record = dict[str, Any]
 
 COMMITTED_STATUSES = frozenset({s.value for s in Status} - {Status.PLANNED, Status.PREPARE, Status.ABANDON})
-CREDENTIAL_DIFF_FIELDS = ("name", "credential_number", "earned", "expires")
+CREDENTIAL_DIFF_FIELDS = ("name", "credential_number", "earned", "expires", "exams")
 
 
 def to_date(value: Any) -> date | None:
@@ -161,33 +161,69 @@ def spend_rows(
     return rows
 
 
+def _match_credentials(
+    credentials: list[Mapping[str, Any]], incoming: list[Mapping[str, Any]]
+) -> dict[int, Mapping[str, Any]]:
+    """Pair transcript certifications with stored credentials: by number, then id, then name. Each row once."""
+    matched: dict[int, Mapping[str, Any]] = {}
+    claimed: set[int] = set()
+    for key in ("credential_number", "cert_id", "name"):
+        for i, c in enumerate(incoming):
+            wanted = str(c.get(key) or "").casefold()
+            if i in matched or not wanted:
+                continue
+            for j, have in enumerate(credentials):
+                if j not in claimed and str(have.get(key) or "").casefold() == wanted:
+                    matched[i] = have
+                    claimed.add(j)
+                    break
+    return matched
+
+
+def _merged_value(field: str, have: Any, new: Any) -> Any:
+    """What a field becomes on import: nothing is emptied, expiry never moves earlier, exams only accumulate."""
+    if field == "exams":
+        known = {e["code"] for e in have or []}
+        return list(have or []) + [e for e in new or [] if e["code"] not in known]
+    if not new:
+        return have
+    if field == "expires" and have and str(new) < str(have):
+        return have
+    return new
+
+
 def transcript_preview(
-    credentials: Iterable[Mapping[str, Any]], activities: Iterable[Mapping[str, Any]], transcript: Mapping[str, Any]
+    credentials: Iterable[Mapping[str, Any]], passed_exams: Iterable[str], transcript: Mapping[str, Any]
 ) -> Record:
-    """Diff a (sample) MS Learn transcript against what the learner already has."""
-    by_id = {c["cert_id"]: c for c in credentials}
-    incoming = [c | {"kind": "certification"} for c in transcript["certifications"]] + [
-        c | {"kind": "applied-skill", "expires": None} for c in transcript["applied_skills"]
-    ]
+    """Diff a parsed MS Learn transcript (see ``mslearn_transcript``) against what the learner already has."""
+    credentials = list(credentials)
+    incoming = [c | {"kind": "certification"} for c in transcript["certifications"]]
+    matched = _match_credentials(credentials, incoming)
+    used_ids = {c["cert_id"] for c in credentials}
     new, updated, unchanged = [], [], []
-    for c in incoming:
-        have = by_id.get(c["cert_id"])
+    for i, c in enumerate(incoming):
+        have = matched.get(i)
         if have is None:
+            if c["cert_id"] in used_ids:  # cert_id is unique per learner
+                c = c | {"cert_id": c["credential_number"][:64]}
+            used_ids.add(c["cert_id"])
             new.append(c)
             continue
-        changes = {k: [have.get(k), c.get(k)] for k in CREDENTIAL_DIFF_FIELDS if have.get(k) != c.get(k)}
-        (updated if changes else unchanged).append(c | {"changes": changes})
-    known_codes = {a["code"] for a in activities}
-    new_activities = [m | {"kind": "module"} for m in transcript["modules"] if m["code"] not in known_codes] + [
-        lp | {"kind": "learning-path"} for lp in transcript["learning_paths"] if lp["code"] not in known_codes
-    ]
+        changes = {}
+        for k in CREDENTIAL_DIFF_FIELDS:
+            old = have.get(k) or ([] if k == "exams" else None)
+            value = _merged_value(k, old, c.get(k))
+            if (value or None) != (old or None):
+                changes[k] = [old, value]
+        (updated if changes else unchanged).append(c | {"cert_id": have["cert_id"], "changes": changes})
+    passed = {code.strip().upper() for code in passed_exams}
+    attached = {e["code"] for c in incoming for e in c["exams"]}
     return {
-        "source": transcript["source"],
-        "fetched_at": transcript["fetched_at"],
         "new_credentials": new,
         "updated_credentials": updated,
         "unchanged_credentials": unchanged,
-        "new_activities": new_activities,
+        "new_exams": [e for e in transcript["passed_exams"] if e["code"] not in passed],
+        "unmatched_exams": [e for e in transcript["passed_exams"] if e["code"] not in attached],
     }
 
 
@@ -202,30 +238,7 @@ def credential_from_import(c: Mapping[str, Any]) -> Record:
         "expires": c.get("expires"),
         "source": "mslearn",
         "badge_url": "",
-    }
-
-
-IMPORT_PROVIDER_CODE = "mslearn"  # platform entry set on imported activities (ADR-20)
-
-
-def activity_from_import(m: Mapping[str, Any]) -> Record:
-    return {
-        "code": m["code"],
-        "title": m["title"],
-        "activity_type": "course",
-        "delivery_method": "Online Self-Paced",
-        "level": "Intermediate",
-        "knowledge_area": "Security",
-        "status": "done",
-        "priority": 3,
-        "start_date": m["completed"],
-        "end_date": m["completed"],
-        "exam_date": None,
-        "duration_minutes": m["duration_minutes"],
-        "cost_amount": 0,
-        "cost_currency": "USD",
-        "funding_source": "subscription",
-        "pathway": "MS Learn import",
+        "exams": list(c.get("exams") or []),
     }
 
 
