@@ -12,7 +12,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import fixtures
@@ -29,6 +29,7 @@ from backend.models import (
     EvidenceFile,
     FxRate,
     LearningActivity,
+    LearningProvider,
     Notification,
     PassedExam,
     Tenant,
@@ -40,7 +41,7 @@ Record = dict[str, Any]
 ACTIVITY_FIELDS = (
     "code", "title", "activity_type", "delivery_method", "level", "knowledge_area", "status", "priority",
     "duration_minutes", "actual_minutes", "cost_amount", "cost_currency", "funding_source", "pathway", "comment",
-    "start_date", "end_date", "exam_date",
+    "start_date", "end_date", "exam_date", "provider_id",
 )
 CREDENTIAL_FIELDS = ("cert_id", "name", "issuer", "kind", "credential_number", "earned", "expires", "source", "badge_url")
 DATE_FIELDS = {"start_date", "end_date", "exam_date", "earned", "expires"}
@@ -71,6 +72,10 @@ def activity_dict(a: LearningActivity) -> Record:
     rec = {"id": str(a.id)} | {f: _iso(getattr(a, f)) for f in ACTIVITY_FIELDS}
     rec["baseline_cpe"] = _iso(a.baseline_cpe)
     return rec
+
+
+def provider_dict(p: LearningProvider) -> Record:
+    return {"id": str(p.id), "scope": p.scope, "code": p.code, "name": p.name, "url": p.url, "archived": p.archived}
 
 
 def credential_dict(c: Credential) -> Record:
@@ -155,6 +160,38 @@ class WorkspaceStore:
         await self.s.flush()
         return self.profile()
 
+    # ---- learning providers (ADR-20) ------------------------------------------
+    def _visible_providers(self):
+        """Platform entries, this tenant's, and this user's own. RLS is off: every provider read goes through here."""
+        p = LearningProvider
+        return select(p).where(or_(
+            p.scope == "platform",
+            and_(p.scope == "tenant", p.tenant_id == self.tenant.id),
+            and_(p.scope == "user", p.tenant_id == self.tenant.id, p.user_id == self.user.id),
+        ))
+
+    async def list_providers(self) -> list[Record]:
+        """Includes archived entries, so old activities can still show their name."""
+        rows = await self.s.scalars(self._visible_providers().order_by(func.lower(LearningProvider.name),
+                                                                       LearningProvider.id))
+        return [provider_dict(p) for p in rows]
+
+    async def _check_provider(self, provider_id: Any, current: uuid.UUID | None) -> uuid.UUID | None:
+        """The id to store. Invisible or unknown: NotFound. Archived: only an activity that already has it."""
+        if provider_id in (None, ""):
+            return None
+        row = await self.s.scalar(self._visible_providers().where(LearningProvider.id == _uuid(provider_id)))
+        if row is None:
+            raise NotFound(provider_id)
+        if row.archived and row.id != current:
+            raise ValueError("This learning source is archived. Pick another one.")
+        return row.id
+
+    async def _platform_provider_id(self, code: str) -> uuid.UUID | None:
+        """For imports. Codes repeat across lists, so this looks in the platform list only."""
+        p = LearningProvider
+        return await self.s.scalar(select(p.id).where(p.scope == "platform", p.code == code, p.archived.is_(False)))
+
     # ---- roadmap ------------------------------------------------------------
     async def list_activities(self) -> list[Record]:
         rows = await self.s.scalars(self._scope(LearningActivity).order_by(LearningActivity.id))
@@ -168,8 +205,10 @@ class WorkspaceStore:
 
     async def upsert_activity(self, data: Record) -> Record:
         values = {f: _coerce(f, data[f]) for f in ACTIVITY_FIELDS if f in data}
-        if data.get("id"):
-            row = await self._activity(data["id"])
+        row = await self._activity(data["id"]) if data.get("id") else None
+        if "provider_id" in values:
+            values["provider_id"] = await self._check_provider(values["provider_id"], row and row.provider_id)
+        if row is not None:
             for k, v in values.items():
                 setattr(row, k, v)
         else:
@@ -235,7 +274,9 @@ class WorkspaceStore:
             for k, (_old, new) in c["changes"].items():
                 setattr(row, k, _coerce(k, new))
         for m in preview["new_activities"]:
-            await self.upsert_activity(ws.activity_from_import(m))
+            activity = ws.activity_from_import(m)
+            activity["provider_id"] = await self._platform_provider_id(ws.IMPORT_PROVIDER_CODE)
+            await self.upsert_activity(activity)
         await self.s.flush()
         return {
             "added": len(preview["new_credentials"]),
@@ -478,6 +519,7 @@ class WorkspaceStore:
             "passed_exams": await self.passed_exams(),
             "cpe_entries": await self.list_cpe_entries(),
             "evidence": await self.list_evidence(),
+            "providers": await self.list_providers(),
         }
 
     async def wipe(self) -> None:

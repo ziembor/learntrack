@@ -20,6 +20,7 @@ from backend import fixtures
 from backend.domain.alerts import expiry_notification
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import CycleProgress, ValidationResult
+from backend.domain.providers import PLATFORM_PROVIDERS
 
 Record = dict[str, Any]
 
@@ -58,11 +59,26 @@ class MockRepository(MockTeamMixin):
         self._store.pop(self.persona_id, None)
 
     # ---- roadmap ------------------------------------------------------------
+    def list_providers(self) -> list[Record]:
+        # Only the platform list exists so far; it is never stored per persona.
+        rows = [{"id": f"lp-{code}", "scope": "platform", "code": code, "name": name, "url": url, "archived": False}
+                for code, name, url in PLATFORM_PROVIDERS]
+        return sorted(rows, key=lambda p: p["name"].lower())
+
     def list_activities(self) -> list[Record]:
         return self._s["activities"]
 
     def upsert_activity(self, activity: Record) -> Record:
         activity = dict(activity)
+        if "provider_id" in activity:
+            activity["provider_id"] = activity["provider_id"] or None
+            current = next((a.get("provider_id") for a in self._s["activities"] if a["id"] == activity.get("id")), None)
+            if activity["provider_id"]:
+                found = next((p for p in self.list_providers() if p["id"] == activity["provider_id"]), None)
+                if found is None:
+                    raise KeyError(activity["provider_id"])
+                if found["archived"] and found["id"] != current:
+                    raise ValueError("This learning source is archived. Pick another one.")
         if not activity.get("id"):
             activity["id"] = _new_id("a")
             self._s["activities"].append(activity)
@@ -111,7 +127,7 @@ class MockRepository(MockTeamMixin):
                 if have["cert_id"] == c["cert_id"]:
                     have.update({k: new for k, (_old, new) in c["changes"].items()})
         for m in preview["new_activities"]:
-            self.upsert_activity(ws.activity_from_import(m))
+            self.upsert_activity(ws.activity_from_import(m) | {"provider_id": f"lp-{ws.IMPORT_PROVIDER_CODE}"})
         return {
             "added": len(preview["new_credentials"]),
             "updated": len(preview["updated_credentials"]),
@@ -263,5 +279,5 @@ class MockRepository(MockTeamMixin):
         return ws.spend_rows(self._s["activities"], self.get_profile()["base_currency"], self.fx_info()["rates"], year)
 
     def export_json(self) -> str:
-        data = {k: v for k, v in self._s.items() if k != "blobs"}
+        data = {k: v for k, v in self._s.items() if k != "blobs"} | {"providers": self.list_providers()}
         return json.dumps(data, indent=2, default=str)

@@ -148,6 +148,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await store.update_profile(body.model_dump(exclude_unset=True))
 
     # ---- roadmap --------------------------------------------------------------
+    @app.get(f"{API}/providers")
+    async def providers(store: Store) -> list[dict[str, Any]]:
+        return await store.list_providers()
+
     @app.get(f"{API}/activities")
     async def activities(store: Store) -> list[dict[str, Any]]:
         return await store.list_activities()

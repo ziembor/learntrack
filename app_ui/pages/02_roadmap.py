@@ -36,6 +36,8 @@ profile = repo.get_profile()
 today = repo.today
 base = profile["base_currency"]
 activities = repo.list_activities()
+providers = {p["id"]: p for p in repo.list_providers()}  # learning sources, archived ones included
+source_names = {i: p["name"] + (" (archived)" if p["archived"] else "") for i, p in providers.items()}
 
 STATUS_OPTIONS = [s.value for s in Status]
 TONE = {"late": "orange", "soon": "blue", "muted": "gray", "normal": "gray"}
@@ -47,6 +49,16 @@ DONE_PREVIEW = 5
 
 def _d(v: str | None) -> date | None:
     return date.fromisoformat(v[:10]) if v else None
+
+
+def source_link(provider_id: str | None) -> str | None:
+    """A Markdown link to the activity's learning source. Names are user text, so they are escaped."""
+    p = providers.get(provider_id or "")
+    if p is None:
+        return None
+    name = "".join(f"\\{ch}" if ch in "\\`*_[]<>:$~" else ch for ch in p["name"])
+    url = p["url"].replace("<", "%3C").replace(">", "%3E")
+    return f"[{name}](<{url}>)"
 
 
 def _activity_form(existing: dict | None) -> None:
@@ -86,6 +98,11 @@ def _activity_form(existing: dict | None) -> None:
         ccys, funds = enum_vals(Currency), enum_vals(FundingSource)
         ccy = c2.selectbox("Currency", ccys, index=idx(ccys, a.get("cost_currency") or base))
         funding = c3.selectbox("Funded by", funds, index=idx(funds, a.get("funding_source")))
+        current = a.get("provider_id")
+        sources = [None] + [i for i, p in providers.items() if not p["archived"] or i == current]
+        provider_id = st.selectbox("Learning source", sources,
+                                   index=sources.index(current) if current in sources else 0,
+                                   format_func=lambda i: source_names.get(i, "Not set"))
         c1, c2 = st.columns(2)
         hours = c1.number_input("Expected effort (hours)", min_value=0.0, step=0.5,
                                 value=round((a.get("duration_minutes") or 0) / 60, 2),
@@ -116,6 +133,7 @@ def _activity_form(existing: dict | None) -> None:
             "exam_date": exam.isoformat() if exam else None, "duration_minutes": int(round(hours * 60)),
             "actual_minutes": None if real is None else int(round(real * 60)),
             "cost_amount": cost, "cost_currency": ccy, "funding_source": funding, "pathway": pathway or "",
+            "provider_id": provider_id,
             "comment": comment.strip() or None,
         }
         if existing:
@@ -123,6 +141,9 @@ def _activity_form(existing: dict | None) -> None:
         repo.upsert_activity(rec)
         st.toast(f"{'Saved' if existing else 'Added'} “{title.strip()}”", icon="✅")
         st.rerun()
+
+    if existing and (link := source_link(existing.get("provider_id"))):
+        st.markdown(f":material/open_in_new: Open {link}")
 
     if existing:
         with st.expander("Delete this activity"):
@@ -179,20 +200,27 @@ _last_grid = st.session_state.get("roadmap_grid_key")
 _grid_state = st.session_state.get(_last_grid, {}) if _last_grid else {}
 grid_dirty = bool(_grid_state.get("edited_rows") or _grid_state.get("added_rows") or _grid_state.get("deleted_rows"))
 lock_help = "Save or discard your grid changes first." if grid_dirty else None
-top = st.columns([3, 2, 2, 1.3], vertical_alignment="bottom")
-query = top[0].text_input("Search", placeholder="Search title, code, pathway or comment", label_visibility="collapsed",
-                          icon=":material/search:", key="rm_query", disabled=grid_dirty, help=lock_help)
+top = st.columns([2.4, 1.7, 1.7, 1.7, 1.3], vertical_alignment="bottom")
+query = top[0].text_input("Search", placeholder="Search title, code, pathway, source or comment",
+                          label_visibility="collapsed", icon=":material/search:", key="rm_query", disabled=grid_dirty, help=lock_help)
 areas = top[1].multiselect("Knowledge area", [k.value for k in KnowledgeArea], placeholder="All areas",
                            label_visibility="collapsed", key="rm_areas", disabled=grid_dirty, help=lock_help)
 types = top[2].multiselect("Type", [t.value for t in ActivityType], placeholder="All types",
                            label_visibility="collapsed", key="rm_types", disabled=grid_dirty, help=lock_help)
-if top[3].button("New activity", icon=":material/add:", type="primary", width="stretch"):
+used_sources = [i for i in providers if any(a.get("provider_id") == i for a in activities)]
+picked_sources = top[3].multiselect("Learning source", used_sources, format_func=source_names.get,
+                                    placeholder="All sources", label_visibility="collapsed", key="rm_sources",
+                                    disabled=grid_dirty, help=lock_help)
+if top[4].button("New activity", icon=":material/add:", type="primary", width="stretch"):
     new_activity_dialog()
 
 
 def visible(a: dict) -> bool:
-    hay = " ".join(str(a.get(k) or "") for k in ("title", "code", "pathway", "comment")).lower()
+    hay = " ".join(str(a.get(k) or "") for k in ("title", "code", "pathway", "comment"))
+    hay = f"{hay} {source_names.get(a.get('provider_id'), '')}".lower()
     if query and query.lower() not in hay:
+        return False
+    if picked_sources and a.get("provider_id") not in picked_sources:
         return False
     if areas and a.get("knowledge_area") not in areas:
         return False
@@ -200,7 +228,7 @@ def visible(a: dict) -> bool:
 
 
 shown = [a for a in activities if visible(a)]
-if query or areas or types:
+if query or areas or types or picked_sources:
     st.caption(f"Showing {len(shown)} of {len(activities)} items.")
 
 board_tab, timeline_tab, grid_tab = st.tabs(["Board", "Timeline", "Grid"])
@@ -232,6 +260,8 @@ with board_tab:
                 meta.append(effort)
             if a.get("cost_amount"):
                 meta.append(money(a["cost_amount"], a.get("cost_currency") or base))
+            if link := source_link(a.get("provider_id")):
+                st.caption(f":material/school: {link}")
             m_col, e_col = st.columns([4, 1], gap="small", vertical_alignment="center")
             m_col.caption(" · ".join(m for m in meta if m))
             if a.get("comment"):
@@ -348,6 +378,8 @@ with grid_tab:
             "cost_currency": st.column_config.SelectboxColumn("Ccy", options=[c.value for c in Currency],
                                                               default=base),
             "funding_source": st.column_config.SelectboxColumn("Funded by", options=[f.value for f in FundingSource]),
+            "provider_id": st.column_config.SelectboxColumn("Source", options=list(providers),
+                                                            format_func=lambda i: source_names.get(i, i)),
             "pathway": st.column_config.TextColumn("Pathway"),
             "comment": st.column_config.TextColumn("Comment", width="large", max_chars=4000),
         },
@@ -355,7 +387,8 @@ with grid_tab:
 
     state = st.session_state.get(grid_key, {})
     touched = bool(state.get("edited_rows") or state.get("added_rows") or state.get("deleted_rows"))
-    changes = grid_changes(shown, edited) if touched else GridChanges()
+    archived = frozenset(i for i, p in providers.items() if p["archived"])
+    changes = grid_changes(shown, edited, archived) if touched else GridChanges()
     has_work = bool(changes.added or changes.changed or changes.deleted)
 
     if not changes.dirty:
@@ -366,7 +399,8 @@ with grid_tab:
     else:
         with st.container(border=True):
             st.markdown(f"**Unsaved changes** · {changes.summary()}")
-            lines = [f":blue[:material/edit:] **{o['title']}**: {describe_change(o, f)}" for o, f in changes.changed]
+            lines = [f":blue[:material/edit:] **{o['title']}**: {describe_change(o, f, source_names)}"
+                     for o, f in changes.changed]
             lines += [f":green[:material/add_circle:] New: **{r['title']}**" for r in changes.added]
             lines += [f":red[:material/delete:] Delete: **{d['title']}**" for d in changes.deleted]
             if lines:

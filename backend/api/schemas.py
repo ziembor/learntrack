@@ -48,6 +48,7 @@ class ActivityIn(_In):
     cost_amount: float | None = Field(None, ge=0)
     cost_currency: CurrencyT | None = None
     funding_source: FundingT | None = None
+    provider_id: str | None = Field(None, max_length=64)  # learning source; null clears it
     pathway: str | None = None
     comment: str | None = Field(None, max_length=4000)
     start_date: date | None = None

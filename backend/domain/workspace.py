@@ -205,6 +205,9 @@ def credential_from_import(c: Mapping[str, Any]) -> Record:
     }
 
 
+IMPORT_PROVIDER_CODE = "mslearn"  # platform entry set on imported activities (ADR-20)
+
+
 def activity_from_import(m: Mapping[str, Any]) -> Record:
     return {
         "code": m["code"],
