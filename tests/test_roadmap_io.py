@@ -103,12 +103,23 @@ def test_import_never_deletes_activities_missing_from_the_file():
     assert plan.unchanged == 1  # the others stay on the roadmap, untouched
 
 
-def test_unknown_id_is_refused_and_nothing_is_planned():
+def test_unknown_id_is_added_as_a_new_activity():
     df = _csv_df(_activities())
     df.loc[1, "Id"] = "not-an-id"
     plan = _plan(df)
-    assert not plan.ok
-    assert any("no activity with this Id" in e for e in plan.errors)
+    assert plan.ok, plan.errors
+    assert plan.updates == []
+    assert len(plan.new) == 1
+    assert plan.new[0]["title"] == ALEX[1]["title"]
+    assert plan.new[0]["id"] is None
+
+
+def test_same_unknown_id_twice_is_still_refused():
+    df = _csv_df(_activities()).iloc[:2].copy()
+    df.loc[0, "Id"] = "not-an-id"
+    df.loc[1, "Id"] = "not-an-id"
+    plan = _plan(df)
+    assert any("appears twice" in e for e in plan.errors)
 
 
 def test_invalid_choice_names_the_value_and_the_column():

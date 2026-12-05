@@ -304,11 +304,8 @@ def plan_import(df: pd.DataFrame, activities: list[dict], providers: list[dict],
                 plan.errors.append(f"{label}: this Id appears twice in the file.")
                 continue
             seen.add(rid)
+            # An Id that is not on this roadmap (deleted, or from another roadmap) adds the row as a new activity.
             original = by_id.get(rid)
-            if original is None:
-                plan.errors.append(f"{label}: no activity with this Id on your roadmap. "
-                                   "Clear the Id to add it as a new activity.")
-                continue
 
         rec = _record(raw, label, original, base_currency, sources, archived_names, plan.errors)
         if rec is None:
