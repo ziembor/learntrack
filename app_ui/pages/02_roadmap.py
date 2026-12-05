@@ -16,6 +16,14 @@ from app_ui.data.grid import (
     grid_fingerprint,
 )
 from app_ui.data.repository import get_repo
+from app_ui.data.roadmap_io import (
+    UploadError,
+    export_frame,
+    plan_import,
+    read_upload,
+    to_csv_bytes,
+    to_xlsx_bytes,
+)
 from app_ui.data.roadmap_view import board_key, effort_text, timeline_bars, when_label
 from backend.domain.enums import (
     OPEN_STATUSES,
@@ -164,12 +172,64 @@ def edit_activity_dialog(activity: dict) -> None:
     _activity_form(activity)
 
 
+def _import_export(disabled: bool, help_text: str | None) -> None:
+    """Export the whole roadmap as CSV or Excel, and import a file (see app_ui/data/roadmap_io.py)."""
+    gen = st.session_state.get("rm_io_gen", 0)  # a new key clears the uploader after an import
+    with st.popover("Import / export", icon=":material/swap_vert:", disabled=disabled, help=help_text):
+        sources = list(providers.values())
+        st.markdown("**Export**")
+        st.caption("Your whole roadmap, not only what the filters show.")
+        out = export_frame(activities, sources)
+        c1, c2 = st.columns(2)
+        c1.download_button("Excel (.xlsx)", data=to_xlsx_bytes(out), file_name="learntrack-roadmap.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           icon=":material/table_view:", width="stretch")
+        c2.download_button("CSV (.csv)", data=to_csv_bytes(out), file_name="learntrack-roadmap.csv",
+                           mime="text/csv", icon=":material/description:", width="stretch")
+
+        st.divider()
+        st.markdown("**Import**")
+        st.caption("Rows with an Id change that activity; rows without an Id are added. Nothing is deleted. "
+                   "If any row has a problem, nothing is imported.")
+        uploaded = st.file_uploader("CSV or Excel file", type=["csv", "xlsx"], key=f"rm_io_file_{gen}",
+                                    label_visibility="collapsed")
+        if uploaded is None:
+            return
+        try:
+            data = read_upload(uploaded.name, uploaded.getvalue())
+        except UploadError as exc:
+            st.error(str(exc), icon=":material/error:")
+            return
+        plan = plan_import(data, activities, sources, base)
+        if not plan.ok:
+            st.error(f"{len(plan.errors)} problem{'s' if len(plan.errors) != 1 else ''} in the file. "
+                     "Nothing was imported; fix the file and upload it again.", icon=":material/error:")
+            for err in plan.errors[:15]:
+                st.markdown(f"- {err}")
+            if len(plan.errors) > 15:
+                st.caption(f"and {len(plan.errors) - 15} more")
+            return
+        st.info(f"Ready to import: {plan.summary()}.", icon=":material/fact_check:")
+        if st.button(f"Import {plan.summary().lower()}", type="primary", icon=":material/upload:",
+                     disabled=not (plan.new or plan.updates), width="stretch"):
+            for rec in plan.new:
+                repo.upsert_activity({k: v for k, v in rec.items() if k != "id"})
+            for original, diff in plan.updates:
+                repo.upsert_activity({"id": original["id"], **diff})
+            st.session_state["rm_io_gen"] = gen + 1
+            st.toast(f"Imported: {plan.summary()}", icon="📥")
+            st.rerun()
+
+
 # ---- header ----------------------------------------------------------------
 st.title("Roadmap")
 st.caption("Everything you plan to learn, are learning, or have finished.")
 
 if not activities:
     empty_state("Your roadmap is empty.", "Add the first course, exam or webinar you plan.")
+    empty_cols = st.columns([5, 1.6])
+    with empty_cols[1]:
+        _import_export(False, None)
     if st.button("New activity", icon=":material/add:", type="primary"):
         new_activity_dialog()
     st.stop()
@@ -200,6 +260,9 @@ _last_grid = st.session_state.get("roadmap_grid_key")
 _grid_state = st.session_state.get(_last_grid, {}) if _last_grid else {}
 grid_dirty = bool(_grid_state.get("edited_rows") or _grid_state.get("added_rows") or _grid_state.get("deleted_rows"))
 lock_help = "Save or discard your grid changes first." if grid_dirty else None
+io_cols = st.columns([5, 1.6])
+with io_cols[1]:
+    _import_export(grid_dirty, lock_help)
 top = st.columns([2.4, 1.7, 1.7, 1.7, 1.3], vertical_alignment="bottom")
 query = top[0].text_input("Search", placeholder="Search title, code, pathway, source or comment",
                           label_visibility="collapsed", icon=":material/search:", key="rm_query", disabled=grid_dirty, help=lock_help)
