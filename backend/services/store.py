@@ -13,12 +13,14 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import fixtures
 from backend.domain import team
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import ValidationResult
+from backend.domain.providers import clean_provider, code_for
 from backend.jobs import queue
 from backend.models import (
     BackgroundJob,
@@ -76,6 +78,63 @@ def activity_dict(a: LearningActivity) -> Record:
 
 def provider_dict(p: LearningProvider) -> Record:
     return {"id": str(p.id), "scope": p.scope, "code": p.code, "name": p.name, "url": p.url, "archived": p.archived}
+
+
+def provider_list(scope: str, tenant_id: uuid.UUID | None = None, user_id: uuid.UUID | None = None):
+    """One list: its scope and owners. Platform rows have no owners, so NULL is matched explicitly."""
+    p = LearningProvider
+    return select(p).where(
+        p.scope == scope,
+        p.tenant_id == tenant_id if tenant_id is not None else p.tenant_id.is_(None),
+        p.user_id == user_id if user_id is not None else p.user_id.is_(None),
+    )
+
+
+async def save_provider(session: AsyncSession, query, scope: str, tenant_id: uuid.UUID | None,
+                        user_id: uuid.UUID | None, rec: Record, duplicate: str) -> tuple[LearningProvider, Record | None]:
+    """Create (no id) or change one entry of a list. Returns the row and its state before the change, if any."""
+    rows = list(await session.scalars(query))
+    row = None
+    if rec.get("id"):
+        row = next((r for r in rows if r.id == _uuid(rec["id"])), None)
+        if row is None:
+            raise NotFound(rec["id"])
+    name, url = clean_provider(rec.get("name", row and row.name), rec.get("url", row and row.url))
+    if any(r is not row and r.name.lower() == name.lower() for r in rows):
+        raise ValueError(duplicate)
+    before = None
+    if row is None:
+        row = LearningProvider(scope=scope, tenant_id=tenant_id, user_id=user_id, name=name, url=url,
+                               code=rec.get("code") or code_for(name, {r.code for r in rows}))
+        session.add(row)
+    else:
+        before = {"name": row.name, "url": row.url, "archived": row.archived}
+        row.name, row.url = name, url
+        if "archived" in rec:
+            row.archived = bool(rec["archived"])
+    try:
+        async with session.begin_nested():
+            await session.flush()
+    except IntegrityError as exc:  # the database also refuses a duplicate name, in case two requests race
+        raise ValueError(duplicate) from exc
+    await session.refresh(row)  # loads server defaults (archived) before the row is read outside the session
+    return row, before
+
+
+async def remove_provider(session: AsyncSession, query, provider_id: Any) -> str:
+    """ADR-20: an entry that any activity uses is archived (it stays on those activities); an unused one is deleted."""
+    row = await session.scalar(query.where(LearningProvider.id == _uuid(provider_id)))
+    if row is None:
+        raise NotFound(provider_id)
+    in_use = await session.scalar(select(func.count()).select_from(LearningActivity)
+                                  .where(LearningActivity.provider_id == row.id))
+    if in_use:
+        row.archived = True
+        await session.flush()
+        return "archived"
+    await session.delete(row)
+    await session.flush()
+    return "deleted"
 
 
 def credential_dict(c: Credential) -> Record:
@@ -191,6 +250,29 @@ class WorkspaceStore:
         """For imports. Codes repeat across lists, so this looks in the platform list only."""
         p = LearningProvider
         return await self.s.scalar(select(p.id).where(p.scope == "platform", p.code == code, p.archived.is_(False)))
+
+    async def provider_id_for_code(self, code: str) -> uuid.UUID | None:
+        """For fixtures and the seed. The learner's own entry wins over the organisation's, then the platform's."""
+        rank = {"user": 0, "tenant": 1, "platform": 2}
+        rows = await self.s.scalars(self._visible_providers().where(
+            LearningProvider.code == code, LearningProvider.archived.is_(False)))
+        best = min(rows, key=lambda r: rank[r.scope], default=None)
+        return None if best is None else best.id
+
+    async def list_own_providers(self) -> list[Record]:
+        rows = await self.s.scalars(provider_list("user", self.tenant.id, self.user.id)
+                                    .order_by(func.lower(LearningProvider.name)))
+        return [provider_dict(p) for p in rows]
+
+    async def save_own_provider(self, rec: Record) -> Record:
+        row, _before = await save_provider(self.s, provider_list("user", self.tenant.id, self.user.id),
+                                           "user", self.tenant.id, self.user.id, rec,
+                                           "You already have a learning source with this name.")
+        await self.s.flush()
+        return provider_dict(row)
+
+    async def remove_own_provider(self, provider_id: Any) -> str:
+        return await remove_provider(self.s, provider_list("user", self.tenant.id, self.user.id), provider_id)
 
     # ---- roadmap ------------------------------------------------------------
     async def list_activities(self) -> list[Record]:
@@ -528,7 +610,8 @@ class WorkspaceStore:
         blob_ids = set(await self.s.scalars(
             select(EvidenceFile.blob_id).join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
             .where(CpeEntry.user_id == self.user.id)))
-        for model in (Notification, CpeEntry, CpeCycle, PassedExam, Credential, LearningActivity):
+        # Activities before learning sources: an activity refers to its source (ADR-20).
+        for model in (Notification, CpeEntry, CpeCycle, PassedExam, Credential, LearningActivity, LearningProvider):
             await self.s.execute(delete(model).where(model.user_id == self.user.id))  # evidence_files cascade
         await self.s.flush()
         await self._drop_unused_blobs(blob_ids)

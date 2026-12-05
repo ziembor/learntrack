@@ -64,11 +64,13 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 
 ## 6. Settings (`05_admin.py`)
 
-- [ ] Four tabs: **Profile**, **CPE cycles**, **Currency & rates**, **Your data**.
+- [ ] Five tabs: **Profile**, **CPE cycles**, **Learning sources**, **Currency & rates**, **Your data**.
 - [ ] **Profile**: change name and headline → **Save profile** → the Dashboard greeting changes.
 - [ ] **CPE cycles** → **Add a CPE cycle** → **Add cycle** → it appears in the CPE claim form's cycle list.
 - [ ] **Your data**: Export downloads JSON; **Reset** asks first, **Yes, reset** restores the demo data.
 - [ ] As **Kim**: base currency is read-only, with "Set for everyone at Kestrel Labs by its Tenant Admin"; **Your data** says "You are a Learner at Kestrel Labs".
+- [ ] **Learning sources** (as Alex): Krakow security meetups is listed. **Add learning source** with a name and an `ftp://` link → refused. Add a valid one → it appears in the roadmap's picker. Remove it while an activity uses it → toast says "archived", and that activity still shows it.
+- [ ] As **Kim**: **Learning sources** lists Kestrel Academy (organisation) and Microsoft Learn etc. (platform) as read-only tables, and Kim's own TryHackMe is editable. Alex's Krakow meetups are not visible.
 
 ## 7. Organisations and roles (API mode recommended)
 
@@ -84,11 +86,13 @@ Morgan, **Organisation**:
 - [ ] **Cost centers**: add one → **Save cost center**; **Remove** → its members become unassigned.
 - [ ] **Sign-in & invites**: **Add domain** and **Invite** add rows; removing works.
 - [ ] **Currency**: change to USD → **Save currency** → Kim's totals now in USD.
+- [ ] **Learning sources**: add *Kestrel Labs training* → it shows for Kim and Lee in their roadmap picker; remove it → it is deleted (unused). Lee's AZ-500 course uses Kestrel Academy, so removing that one archives it and Lee still sees it on the course.
 - [ ] **Audit log**: every change above is listed with who and when; there is no edit or delete control.
 
 Alex, **Platform**:
 - [ ] Workspace list includes Kestrel Labs and personal workspaces.
 - [ ] **Create organisation** with name, short id, currency, optional email domain and issuer → listed; a duplicate short id → error message.
+- [ ] **Platform learning sources** section: add one → it appears on the roadmap picker for Kim. Kim cannot open this page ("needs the Platform Admin role").
 
 ## 8. Container stack: sign-in
 

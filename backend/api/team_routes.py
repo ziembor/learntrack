@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from backend.api.schemas import ProviderIn, ProviderPatch
 from backend.domain import team
 from backend.services.store import WorkspaceStore
 from backend.services.team import TeamService
@@ -120,6 +121,22 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
     async def delete_cost_center(cc_id: str, svc: Admin) -> None:
         await svc.delete_cost_center(cc_id)
 
+    @r.get("/admin/providers")
+    async def tenant_providers(svc: Admin) -> list[dict[str, Any]]:
+        return await svc.list_tenant_providers()
+
+    @r.post("/admin/providers", status_code=201)
+    async def create_tenant_provider(body: ProviderIn, svc: Admin) -> dict[str, Any]:
+        return await svc.save_tenant_provider(body.model_dump())
+
+    @r.patch("/admin/providers/{provider_id}")
+    async def update_tenant_provider(provider_id: str, body: ProviderPatch, svc: Admin) -> dict[str, Any]:
+        return await svc.save_tenant_provider(body.model_dump(exclude_unset=True) | {"id": provider_id})
+
+    @r.delete("/admin/providers/{provider_id}")
+    async def delete_tenant_provider(provider_id: str, svc: Admin) -> dict[str, str]:
+        return {"outcome": await svc.remove_tenant_provider(provider_id)}
+
     @r.get("/admin/domains")
     async def domains(svc: Admin) -> list[dict[str, Any]]:
         return await svc.list_domains()
@@ -153,6 +170,22 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
         return await svc.list_audit_events(limit)
 
     # ---- platform admin ---------------------------------------------------------------------------
+    @r.get("/platform/providers")
+    async def platform_providers(svc: Platform) -> list[dict[str, Any]]:
+        return await svc.list_platform_providers()
+
+    @r.post("/platform/providers", status_code=201)
+    async def create_platform_provider(body: ProviderIn, svc: Platform) -> dict[str, Any]:
+        return await svc.save_platform_provider(body.model_dump())
+
+    @r.patch("/platform/providers/{provider_id}")
+    async def update_platform_provider(provider_id: str, body: ProviderPatch, svc: Platform) -> dict[str, Any]:
+        return await svc.save_platform_provider(body.model_dump(exclude_unset=True) | {"id": provider_id})
+
+    @r.delete("/platform/providers/{provider_id}")
+    async def delete_platform_provider(provider_id: str, svc: Platform) -> dict[str, str]:
+        return {"outcome": await svc.remove_platform_provider(provider_id)}
+
     @r.get("/platform/tenants")
     async def tenants(svc: Platform) -> list[dict[str, Any]]:
         return await svc.list_tenants()

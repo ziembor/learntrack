@@ -17,6 +17,9 @@
       "currency": "PLN"
     }
   ],
+  "providers": [
+    {"code": "kestrel-academy", "name": "Kestrel Academy", "url": "https://academy.kestrel.example"}
+  ],
   "domains": [
     {
       "domain": "kestrel.example",

@@ -17,6 +17,7 @@ from typing import Any
 from backend import fixtures
 from backend.domain import team
 from backend.domain.enums import Currency
+from backend.domain.providers import PLATFORM_PROVIDERS, remove_in_list, upsert_in_list
 
 Record = dict[str, Any]
 TENANTS_KEY = "__tenants__"
@@ -32,6 +33,15 @@ def mock_platform_admins() -> set[str]:
     """Same variable as the API (LEARNTRACK_PLATFORM_ADMINS), matched against demo persona ids."""
     raw = os.environ.get("LEARNTRACK_PLATFORM_ADMINS", "")
     return {p.strip().lower() for p in raw.split(",") if p.strip()}
+
+
+def platform_rows(store: dict) -> list[Record]:
+    """The platform learning sources (ADR-20). Shared by every workspace, so they survive a persona switch."""
+    state = store.setdefault(PLATFORM_KEY, {"tenants": []})
+    if "providers" not in state:
+        state["providers"] = [{"id": f"lp-{code}", "scope": "platform", "code": code, "name": name, "url": url,
+                               "archived": False} for code, name, url in PLATFORM_PROVIDERS]
+    return state["providers"]
 
 
 def _tenant_state(store: dict, slug: str) -> Record:
@@ -51,6 +61,8 @@ def _tenant_state(store: dict, slug: str) -> Record:
             "domains": [{"id": f"d{n}", "domain": d["domain"], "issuer": d["issuer"]}
                         for n, d in enumerate(data.get("domains", []))],
             "invites": [], "audit": [], "members": members,
+            "providers": [{"id": f"lp-o-{p['code']}", "scope": "tenant", "code": p["code"], "name": p["name"],
+                           "url": p["url"], "archived": False} for p in data.get("providers", [])],
         }
     return tenants[slug]
 
@@ -161,6 +173,30 @@ class MockTeamMixin:
         ws = self._colleague(self._member_id(org, member_id))
         f = next((f for f in ws["evidence"] if f["id"] == evidence_id), None)
         return None if f is None else ws["blobs"].get(f["sha256"])
+
+    # ---- learning sources (ADR-20) -----------------------------------------------------------
+    def list_tenant_providers(self) -> list[Record]:
+        return sorted((dict(p) for p in self._need("tenant_admin")["providers"]), key=lambda p: p["name"].lower())
+
+    def save_tenant_provider(self, provider: Record) -> Record:
+        org = self._need("tenant_admin")
+        row, before = upsert_in_list(
+            org["providers"], provider, scope="tenant", new_id=lambda: f"lp-o-{uuid.uuid4().hex[:8]}",
+            duplicate="A learning source with this name already exists in your organisation.")
+        self._audit(org, "learning_source.update" if before else "learning_source.create", "learning_source",
+                    row["id"], before=before, after={"name": row["name"], "url": row["url"], "archived": row["archived"]})
+        return row
+
+    def delete_tenant_provider(self, provider_id: str) -> str:
+        org = self._need("tenant_admin")
+        row = next((p for p in org["providers"] if p["id"] == provider_id), None)
+        if row is None:
+            raise KeyError(provider_id)
+        before = {"name": row["name"], "url": row["url"], "archived": row["archived"]}
+        outcome = remove_in_list(org["providers"], provider_id, in_use=self._provider_in_use(provider_id))
+        self._audit(org, "learning_source.archive" if outcome == "archived" else "learning_source.delete",
+                    "learning_source", provider_id, before=before)
+        return outcome
 
     def list_cost_centers(self) -> list[Record]:
         return sorted(self._need("manager")["cost_centers"], key=lambda c: c["code"])
@@ -293,6 +329,21 @@ class MockTeamMixin:
         if self.persona_id not in mock_platform_admins():
             raise PermissionError("This needs the Platform Admin role.")
         return self._store.setdefault(PLATFORM_KEY, {"tenants": []})
+
+    def list_platform_providers(self) -> list[Record]:
+        self._need_platform()
+        return sorted((dict(p) for p in platform_rows(self._store)), key=lambda p: p["name"].lower())
+
+    def save_platform_provider(self, provider: Record) -> Record:
+        self._need_platform()
+        row, _before = upsert_in_list(
+            platform_rows(self._store), provider, scope="platform", new_id=lambda: f"lp-p-{uuid.uuid4().hex[:8]}",
+            duplicate="A learning source with this name is already on the platform list.")
+        return row
+
+    def delete_platform_provider(self, provider_id: str) -> str:
+        self._need_platform()
+        return remove_in_list(platform_rows(self._store), provider_id, in_use=self._provider_in_use(provider_id))
 
     def list_tenants(self) -> list[Record]:
         created = self._need_platform()["tenants"]

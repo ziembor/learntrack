@@ -10,10 +10,14 @@
     "role": "learner",
     "cost_center": "SEC"
   },
+  "providers": [
+    {"code": "tryhackme", "name": "TryHackMe", "url": "https://tryhackme.com"}
+  ],
   "activities": [
     {
       "id": "ki-a01",
       "code": "SY0-701",
+      "provider": "comptia",
       "title": "CompTIA Security+ exam",
       "activity_type": "exam",
       "delivery_method": "Online Self-Paced",
@@ -34,6 +38,7 @@
     {
       "id": "ki-a02",
       "code": "THM-SOC",
+      "provider": "tryhackme",
       "title": "TryHackMe SOC Level 1 path",
       "activity_type": "course",
       "delivery_method": "Online Self-Paced",

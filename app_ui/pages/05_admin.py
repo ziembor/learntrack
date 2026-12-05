@@ -6,6 +6,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from app_ui.components.sources import manage_sources, sources_table
 from app_ui.components.widgets import STATE_COLORS, badge, money, num, parse_date
 from app_ui.data.jobs_view import job_status
 from app_ui.data.repository import data_mode, get_repo
@@ -20,10 +21,10 @@ today = repo.today
 CCYS = [c.value for c in Currency]
 
 st.title("Settings")
-st.caption("Your profile, the CPE cycles you track, currencies, and your data.")
+st.caption("Your profile, the CPE cycles you track, your learning sources, currencies, and your data.")
 
-profile_tab, cycles_tab, money_tab, data_tab = st.tabs(["Profile", "CPE cycles", "Currency & rates", "Your data"],
-                                                      key="settings_tabs")
+profile_tab, cycles_tab, sources_tab, money_tab, data_tab = st.tabs(
+    ["Profile", "CPE cycles", "Learning sources", "Currency & rates", "Your data"], key="settings_tabs")
 
 # ---- profile ------------------------------------------------------------------
 with profile_tab:
@@ -157,6 +158,20 @@ with cycles_tab:
                 a1.caption("No maintenance fee date set.")
 
 # ---- currency & rates -------------------------------------------------------------
+# ---- learning sources (ADR-20) ----------------------------------------------------
+with sources_tab:
+    st.caption("Where you learn: pick one for each activity on the roadmap. Your own list is yours to change. "
+               "The platform list and your organisation's list are read-only here.")
+    manage_sources("own_src", repo.list_own_providers(), repo.save_own_provider, repo.delete_own_provider,
+                   empty="You have no learning sources of your own yet.")
+    shared = repo.list_providers()
+    org_list = [p for p in shared if p["scope"] == "tenant"]
+    if org_list:
+        st.markdown(f"**{profile.get('tenant_name') or 'Organisation'} list** (read-only)")
+        sources_table(org_list)
+    st.markdown("**Platform list** (read-only)")
+    sources_table([p for p in shared if p["scope"] == "platform"])
+
 with money_tab:
     fx = repo.fx_info()
     rates = fx["rates"]

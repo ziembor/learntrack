@@ -19,12 +19,22 @@ from backend.models import (
     AuditEvent,
     CostCenter,
     CpeCycle,
+    LearningProvider,
     Tenant,
     TenantDomain,
     TenantInvite,
     User,
 )
-from backend.services.store import NotFound, WorkspaceStore, _iso, _uuid
+from backend.services.store import (
+    NotFound,
+    WorkspaceStore,
+    _iso,
+    _uuid,
+    provider_dict,
+    provider_list,
+    remove_provider,
+    save_provider,
+)
 
 Record = dict[str, Any]
 CURRENCIES = {c.value for c in Currency}
@@ -194,6 +204,46 @@ class TeamService:
         await self.s.delete(cc)  # members fall back to "Unassigned" (ON DELETE SET NULL)
         await self.s.flush()
         await self.audit("cost_center.delete", "cost_center", cc_id, before={"code": cc.code, "name": cc.name})
+
+    # ---- learning sources (ADR-20) ---------------------------------------------------------
+    async def list_tenant_providers(self) -> list[Record]:
+        rows = await self.s.scalars(provider_list("tenant", self.tenant.id).order_by(func.lower(LearningProvider.name)))
+        return [provider_dict(p) for p in rows]
+
+    async def save_tenant_provider(self, rec: Record) -> Record:
+        row, before = await save_provider(self.s, provider_list("tenant", self.tenant.id), "tenant",
+                                          self.tenant.id, None, rec,
+                                          "A learning source with this name already exists in your organisation.")
+        await self.s.flush()
+        after = {"name": row.name, "url": row.url, "archived": row.archived}
+        await self.audit("learning_source.update" if before else "learning_source.create", "learning_source",
+                         row.id, before=before, after=after)
+        return provider_dict(row)
+
+    async def remove_tenant_provider(self, provider_id: Any) -> str:
+        query = provider_list("tenant", self.tenant.id)
+        row = await self.s.scalar(query.where(LearningProvider.id == _uuid(provider_id)))
+        if row is None:
+            raise NotFound(provider_id)
+        before = {"name": row.name, "url": row.url, "archived": row.archived}
+        outcome = await remove_provider(self.s, query, provider_id)
+        await self.audit("learning_source.archive" if outcome == "archived" else "learning_source.delete",
+                         "learning_source", provider_id, before=before)
+        return outcome
+
+    # The platform list is not audited yet: where platform changes are filed is an open question (ADR-20).
+    async def list_platform_providers(self) -> list[Record]:
+        rows = await self.s.scalars(provider_list("platform").order_by(func.lower(LearningProvider.name)))
+        return [provider_dict(p) for p in rows]
+
+    async def save_platform_provider(self, rec: Record) -> Record:
+        row, _before = await save_provider(self.s, provider_list("platform"), "platform", None, None, rec,
+                                           "A learning source with this name is already on the platform list.")
+        await self.s.flush()
+        return provider_dict(row)
+
+    async def remove_platform_provider(self, provider_id: Any) -> str:
+        return await remove_provider(self.s, provider_list("platform"), provider_id)
 
     async def list_domains(self) -> list[Record]:
         rows = await self.s.scalars(select(TenantDomain).where(TenantDomain.tenant_id == self.tenant.id)

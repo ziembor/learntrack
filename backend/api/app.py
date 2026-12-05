@@ -23,6 +23,8 @@ from backend.api.schemas import (
     CyclePatch,
     NotificationsRead,
     ProfilePatch,
+    ProviderIn,
+    ProviderPatch,
 )
 from backend.auth.crypto import TokenCipher
 from backend.auth.oidc import OidcClient
@@ -151,6 +153,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get(f"{API}/providers")
     async def providers(store: Store) -> list[dict[str, Any]]:
         return await store.list_providers()
+
+    @app.get(f"{API}/providers/mine")
+    async def own_providers(store: Store) -> list[dict[str, Any]]:
+        return await store.list_own_providers()
+
+    @app.post(f"{API}/providers/mine", status_code=201)
+    async def create_own_provider(body: ProviderIn, store: Store) -> dict[str, Any]:
+        return await store.save_own_provider(body.model_dump())
+
+    @app.patch(f"{API}/providers/mine/{{provider_id}}")
+    async def update_own_provider(provider_id: str, body: ProviderPatch, store: Store) -> dict[str, Any]:
+        return await store.save_own_provider(body.model_dump(exclude_unset=True) | {"id": provider_id})
+
+    @app.delete(f"{API}/providers/mine/{{provider_id}}")
+    async def delete_own_provider(provider_id: str, store: Store) -> dict[str, str]:
+        return {"outcome": await store.remove_own_provider(provider_id)}
 
     @app.get(f"{API}/activities")
     async def activities(store: Store) -> list[dict[str, Any]]:
