@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:19.0-alpine  # as in docker-compose.yml
+        image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8  # as in docker-compose.yml
         env:
           POSTGRES_DB: learntrack_test
           POSTGRES_USER: learntrack
@@ -29,7 +29,7 @@ jobs:
           --health-cmd "pg_isready -U learntrack -d learntrack_test"
           --health-interval 3s --health-timeout 3s --health-retries 20
       mock-idp:
-        image: ghcr.io/navikt/mock-oauth2-server:3.0.1
+        image: ghcr.io/navikt/mock-oauth2-server:3.0.1@sha256:4f3660e5f3586b81fe2e0d42d0c9fcd3c8c64268db0d3ade261dadd70d27020b
         env:
           SERVER_PORT: "8080"
           JSON_CONFIG: '{"interactiveLogin": true, "httpServer": "NettyWrapper"}'

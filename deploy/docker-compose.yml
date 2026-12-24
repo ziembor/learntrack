@@ -33,7 +33,7 @@ services:
   # 1. TLS 1.3, security headers, rate limits; /api and /auth -> backend-api, the rest -> streamlit-ui.
   reverse-proxy:
     <<: *hardened
-    image: traefik:v3.3
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     volumes:
       - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
       - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
@@ -131,7 +131,7 @@ services:
 
   # 7. Transaction pooling for API, worker and scheduler.
   pgbouncer:
-    image: edoburu/pgbouncer:v1.24.1-p1
+    image: edoburu/pgbouncer:v1.24.1-p1@sha256:3db3d7223e93af52b4116f642951a1a5fa44702a88c2a59cf7562cac19320c9e
     read_only: true
     tmpfs: ["/etc/pgbouncer:uid=70,gid=70", "/tmp"]     # the image writes its config at start
     cap_drop: [ALL]
@@ -157,7 +157,7 @@ services:
 
   # 8. PostgreSQL 19: the only store. Not published to the host.
   postgres-db:
-    image: postgres:19.0-alpine
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     command: ["postgres", "-c", "wal_level=replica", "-c", "summarize_wal=on",
               "-c", "password_encryption=scram-sha-256"]
     environment:
@@ -188,7 +188,7 @@ services:
   mock-oidc:
     <<: *hardened
     profiles: ["oidc"]
-    image: ghcr.io/navikt/mock-oauth2-server:3.0.1
+    image: ghcr.io/navikt/mock-oauth2-server:3.0.1@sha256:4f3660e5f3586b81fe2e0d42d0c9fcd3c8c64268db0d3ade261dadd70d27020b
     environment:
       SERVER_PORT: "8090"
       JSON_CONFIG: '{"interactiveLogin": true, "httpServer": "NettyWrapper"}'
