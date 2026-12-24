@@ -17,7 +17,7 @@ Versions 0.1 to 0.3 were never tagged or released. Their files were written afte
 3. Write for the people who use and run LearnTrack: what they can do now, and what to do before upgrading. Decisions belong in the [ADRs](../ADRs/README.md); link them.
 
 ## Releasing
-1. In a pull request, replace "Not released yet" with the date (`YYYY-MM-DD`), here and in the heading of the version. Merge it.
+1. In a pull request, replace "Not released yet" with the date (`YYYY-MM-DD`), here and in the heading of the version. Merge it. Before that, renew the image digests: `docker buildx imagetools inspect <image:tag>` shows the current one, and it must be the same in every file (a test checks this).
 2. Tag that commit on `main` and push the tag:
    ```bash
    git fetch origin

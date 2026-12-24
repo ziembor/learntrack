@@ -28,6 +28,20 @@ http:
     security-headers:
       headers:
         customFrameOptionsValue: SAMEORIGIN   # not DENY: Streamlit frames its own components
+        # Streamlit's page has one inline script; its hash is checked by tests/test_deploy.py. Styles need
+        # 'unsafe-inline' because Streamlit writes them at run time. Pictures from other sites are blocked.
+        contentSecurityPolicy: >-
+          default-src 'self';
+          script-src 'self' 'sha256-THxz9J9+wf7rhwR2YkXJoSZ13UCmYyC+3lNDv2+8ugA=';
+          style-src 'self' 'unsafe-inline';
+          img-src 'self' data: blob:;
+          font-src 'self' data:;
+          connect-src 'self';
+          worker-src 'self' blob:;
+          object-src 'none';
+          base-uri 'self';
+          form-action 'self';
+          frame-ancestors 'self'
         contentTypeNosniff: true
         referrerPolicy: strict-origin-when-cross-origin
         stsSeconds: 31536000

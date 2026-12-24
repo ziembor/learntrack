@@ -1,6 +1,9 @@
 """Phase 6 (ADR-19): container stack hardening and pgbouncer-safe database settings."""
 
+import base64
+import hashlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -124,3 +127,33 @@ def test_upload_limit_reaches_the_image():
     assert ".streamlit" not in ignored and ".streamlit/secrets.toml" in ignored
     assert "COPY .streamlit/config.toml ./.streamlit/config.toml" in (ROOT / "deploy/app.Dockerfile").read_text(
         encoding="utf-8")
+
+
+# ---- pinned images and the Content-Security-Policy (ADR-29) -------------------------------------------
+def test_every_image_is_pinned_and_the_same_everywhere():
+    """A tag can be moved to other content; a digest cannot."""
+    digests: dict[str, set[str]] = {}
+    for name in ("deploy/docker-compose.yml", "docker-compose.yml", ".github/workflows/ci.yml",
+                 "deploy/app.Dockerfile", "deploy/backup/Dockerfile"):
+        for ref in re.findall(r"^\s*(?:image:|FROM)\s+(\S+)", (ROOT / name).read_text(encoding="utf-8"), re.M):
+            if ref.endswith(":local"):  # built here
+                continue
+            assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", ref), f"{name}: {ref}"
+            tag, digest = ref.split("@")
+            digests.setdefault(tag, set()).add(digest)
+    assert {t: d for t, d in digests.items() if len(d) > 1} == {}
+
+
+def test_content_security_policy_fits_the_installed_streamlit():
+    import streamlit
+
+    config = (ROOT / "deploy/traefik/dynamic.yml").read_text(encoding="utf-8")
+    block = re.search(r"contentSecurityPolicy: >-\n((?: {10}.*\n)+)", config)
+    policy = dict(d.split(" ", 1) for d in " ".join(block[1].split()).split("; "))
+    # A Streamlit update may change its inline script. Then put the new hash into dynamic.yml.
+    html = (Path(streamlit.__file__).parent / "static/index.html").read_text(encoding="utf-8")
+    hashes = {f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'"
+              for s in re.findall(r"<script>(.*?)</script>", html, re.S)}
+    assert set(policy["script-src"].split()) == {"'self'", *hashes}
+    assert policy["default-src"] == policy["connect-src"] == policy["frame-ancestors"] == "'self'"
+    assert "http" not in policy["img-src"] and policy["object-src"] == "'none'"

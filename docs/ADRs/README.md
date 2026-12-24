@@ -40,6 +40,7 @@ This folder records every architectural and direction-setting decision for Learn
 | [ADR-26](ADR_26_Personal_Development_Items.md) | Personal development items: skills and practices in four perspectives | Accepted (starter lists to be reviewed) | 2026-12-24 | Domain / UX | Adds to the roadmap; adds a team view to ADR-18 |
 | [ADR-27](ADR_27_Releases_From_Tags.md) | A version tag publishes a GitHub release | Accepted | 2026-12-24 | Operations | Builds on ADR-25 |
 | [ADR-28](ADR_28_Invites_Need_Consent.md) | Invited people accept first, and members can be removed | Accepted | 2026-12-24 | Security | Supersedes the joining by invite of ADR-18 |
+| [ADR-29](ADR_29_Pinned_Images_And_Content_Security_Policy.md) | Pinned container images and a Content-Security-Policy | Accepted | 2026-12-24 | Security / Operations | Extends the container stack of ADR-19 |
 
 ## Open questions (not yet decided)
 
