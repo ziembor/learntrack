@@ -1,6 +1,5 @@
 """Database side of sign-in: pending logins, users from OIDC identities, and sessions (ADR-16)."""
 
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -10,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.auth.crypto import TokenCipher, digest, new_token
 from backend.auth.oidc import Identity
 from backend.models import AuditEvent, AuthPendingLogin, AuthSession, Tenant, TenantDomain, TenantInvite, User
+from backend.services.membership import personal_tenant
 
 PENDING_MINUTES = 10
 TOUCH_EVERY = timedelta(minutes=5)  # write last_seen_at at most this often
@@ -55,7 +55,7 @@ async def user_for_identity(s: AsyncSession, ident: Identity) -> User:
     tenant, role, how = await _organisation_for(s, ident)
     if tenant is None:
         label = ident.name or ident.email or "My"
-        tenant = Tenant(slug=f"personal-{uuid.uuid4().hex[:16]}", name=f"{label} workspace"[:200], kind="personal")
+        tenant = personal_tenant(label)
         s.add(tenant)
         await s.flush()
     user = User(tenant_id=tenant.id, oidc_issuer=ident.issuer, oidc_subject=ident.subject, email=ident.email,
@@ -72,21 +72,22 @@ async def user_for_identity(s: AsyncSession, ident: Identity) -> User:
 
 
 async def _organisation_for(s: AsyncSession, ident: Identity) -> tuple[Tenant | None, str, str | None]:
-    """First sign-in only (ADR-18): an invite for this verified email wins; otherwise an approved domain mapping
-    pinned to this issuer makes the user a learner. Unverified emails always get a personal workspace."""
+    """First sign-in only (ADR-18): an approved domain mapping pinned to this issuer joins a verified email. An
+    invite alone joins nobody: the person is asked first (ADR-28). Everyone else gets a personal workspace."""
     if not (ident.email and ident.email_verified):
         return None, "learner", None
     email = ident.email.strip().lower()
-    invite = await s.scalar(select(TenantInvite).where(TenantInvite.email == email, TenantInvite.used_at.is_(None))
-                            .order_by(TenantInvite.created_at).limit(1))
-    if invite is not None:
-        invite.used_at = utcnow()
-        return await s.get(Tenant, invite.tenant_id), invite.role, "invite"
     domain = email.rsplit("@", 1)[-1]
     mapped = await s.scalar(select(TenantDomain).where(TenantDomain.domain == domain,
                                                        TenantDomain.issuer == ident.issuer.rstrip("/"),
                                                        TenantDomain.approved_at.is_not(None)))  # ADR-24
     if mapped is not None:
+        invite = await s.scalar(select(TenantInvite).where(
+            TenantInvite.email == email, TenantInvite.tenant_id == mapped.tenant_id, TenantInvite.used_at.is_(None),
+            TenantInvite.declined_at.is_(None)))
+        if invite is not None:  # they join this organisation anyway; the invite only adds the role
+            invite.used_at = utcnow()
+            return await s.get(Tenant, mapped.tenant_id), invite.role, "invite"
         return await s.get(Tenant, mapped.tenant_id), "learner", "domain"
     return None, "learner", None
 

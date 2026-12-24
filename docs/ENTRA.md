@@ -69,7 +69,7 @@ What LearnTrack takes from the ID token:
 
 `xms_edov` ("email domain owner verified") is `true` when the email's domain is a verified domain of the tenant the account lives in. LearnTrack then trusts the email, just as it trusts `email_verified: true` from other providers:
 
-- **Invites** and **email-domain mappings** (Organisation page) can join the user to an organisation at their first sign-in. A domain mapping must name this tenant's issuer, `https://login.microsoftonline.com/<tenant-id>/v2.0`.
+- **Invites** and **email-domain mappings** (Organisation page) can bring the user into an organisation: a mapped domain at their first sign-in, an invite once they accept it. A domain mapping must name this tenant's issuer, `https://login.microsoftonline.com/<tenant-id>/v2.0`.
 - **`LEARNTRACK_PLATFORM_ADMINS`** works with that user's email.
 
 It is `false` or absent when the domain isn't verified, for example for some guest accounts (Microsoft's docs: SAML/WS-Fed and Facebook guests never have verified domains). Those users still sign in, into a personal workspace. LearnTrack never treats `preferred_username` (the UPN) as a verified email, even when it looks like one.

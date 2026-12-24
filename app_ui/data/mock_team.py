@@ -46,6 +46,11 @@ def platform_rows(store: dict) -> list[Record]:
     return state["providers"]
 
 
+def _fixture_member(pid: str, cost_centers: dict[str, str]) -> Record:
+    p = fixtures.persona(pid)["profile"]
+    return {"role": p.get("role", "learner"), "cost_center_id": cost_centers.get(p.get("cost_center"))}
+
+
 def _tenant_state(store: dict, slug: str) -> Record:
     tenants = store.setdefault(TENANTS_KEY, {})
     if slug not in tenants:
@@ -54,10 +59,7 @@ def _tenant_state(store: dict, slug: str) -> Record:
                 "annual_budget": float(cc["annual_budget"]), "currency": cc["currency"]}
                for cc in data.get("cost_centers", [])]
         by_code = {c["code"]: c["id"] for c in ccs}
-        members = {}
-        for pid in fixtures.tenant_members(slug):
-            p = fixtures.persona(pid)["profile"]
-            members[pid] = {"role": p.get("role", "learner"), "cost_center_id": by_code.get(p.get("cost_center"))}
+        members = {pid: _fixture_member(pid, by_code) for pid in fixtures.tenant_members(slug)}
         tenants[slug] = {
             "name": data["name"], "base_currency": data["base_currency"], "cost_centers": ccs,
             "domains": [{"id": f"d{n}", "domain": d["domain"], "issuer": d["issuer"], "approved": True}
@@ -82,7 +84,16 @@ class MockTeamMixin:
 
     def _org(self) -> Record | None:
         slug = self._tenant_slug()
-        return _tenant_state(self._store, slug) if slug else None
+        org = _tenant_state(self._store, slug) if slug else None
+        return org if org and self.persona_id in org["members"] else None  # None after they were removed
+
+    def _rejoin(self) -> None:
+        """A reset puts a demo user back into the organisation they were removed from."""
+        slug = self._tenant_slug()
+        if slug and self._org() is None:
+            org = _tenant_state(self._store, slug)
+            by_code = {c["code"]: c["id"] for c in org["cost_centers"]}
+            org["members"][self.persona_id] = _fixture_member(self.persona_id, by_code)
 
     def _role(self) -> str:
         org = self._org()
@@ -231,6 +242,17 @@ class MockTeamMixin:
             self._audit(org, "member.update", "member", pid, before=before, after=dict(m))
         return self._member_record(org, pid)
 
+    def remove_member(self, member_id: str) -> None:
+        org = self._need("tenant_admin")
+        pid = self._member_id(org, member_id)
+        if pid == self.persona_id:
+            raise ValueError("You cannot remove yourself. Ask another Tenant Admin.")
+        items = self._colleague(pid)["development"]
+        self._audit(org, "member.remove", "member", pid, before={"role": org["members"][pid]["role"]})
+        for item in items:
+            item["shared"] = False
+        del org["members"][pid]
+
     def save_cost_center(self, cost_center: Record) -> Record:
         org = self._need("tenant_admin")
         code = (cost_center.get("code") or "").strip().upper()
@@ -297,17 +319,27 @@ class MockTeamMixin:
         org["domains"].remove(d)
         self._audit(org, "domain.remove", "domain", domain_id, before={"domain": d["domain"], "issuer": d["issuer"]})
 
+    # Demo users have no email address, so nobody can invite them (ADR-28).
+    def list_my_invites(self) -> list[Record]:
+        return []
+
+    def accept_invite(self, invite_id: str) -> None:
+        raise KeyError(invite_id)
+
+    def decline_invite(self, invite_id: str) -> None:
+        raise KeyError(invite_id)
+
     def list_invites(self) -> list[Record]:
         return list(self._need("tenant_admin")["invites"])
 
     def add_invite(self, email: str, role: str) -> Record:
         org = self._need("tenant_admin")
         email = (email or "").strip().lower()
-        if "@" not in email or role not in team.ROLES:
+        if not team.is_email(email) or role not in team.ROLES:
             raise ValueError("Enter an email address and a role.")
         if any(i["email"] == email for i in org["invites"]):
             raise ValueError("This person is already invited.")
-        inv = {"id": f"i-{uuid.uuid4().hex[:8]}", "email": email, "role": role, "used": False}
+        inv = {"id": f"i-{uuid.uuid4().hex[:8]}", "email": email, "role": role, "used": False, "declined": False}
         org["invites"].insert(0, inv)
         self._audit(org, "invite.add", "invite", inv["id"], after={"email": email, "role": role})
         return inv

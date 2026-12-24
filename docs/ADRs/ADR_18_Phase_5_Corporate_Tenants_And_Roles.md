@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Accepted. Joining by invite is **superseded by [ADR-28](ADR_28_Invites_Need_Consent.md)**; the rest still stands. |
 | Date | 2026-11-29 |
 | Deciders | Project owner ("Go to phase 5"), main working session |
 | Related | ADR-04 (personal learner first), ADR-13 (phase order), ADR-16 (sign-in; RLS skipped), ADR-17 (jobs), req FR-1 |

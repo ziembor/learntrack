@@ -298,6 +298,30 @@ def test_team_views_need_a_manager_in_an_organisation(repo_factory):
         riley.add_invite("x@kestrel.example", "learner")
 
 
+def test_removed_member_leaves_with_their_data(repo_factory):
+    kim = repo_factory("kim")
+    before = sorted(a["title"] for a in kim.list_activities())
+    morgan = repo_factory("morgan")
+    people = {m["display_name"]: m["id"] for m in morgan.team_members()}
+    with pytest.raises(ValueError, match="yourself"):
+        morgan.remove_member(people["Morgan Reyes"])
+    morgan.remove_member(people["Kim Novak"])
+    try:
+        assert "Kim Novak" not in {m["display_name"] for m in morgan.team_members()}
+        assert morgan.list_audit_events()[0]["action"] == "member.remove"
+        with pytest.raises(KeyError):
+            morgan.remove_member(people["Kim Novak"])
+        kim = type(kim)(kim._c, "kim", TODAY) if hasattr(kim, "_c") else kim  # read again, without the memo
+        assert kim.get_profile()["tenant_kind"] == "personal"
+        assert sorted(a["title"] for a in kim.list_activities()) == before
+        assert not any(i["shared"] for i in kim.list_development())
+        assert kim.list_my_invites() == []
+        with pytest.raises(KeyError):
+            kim.accept_invite("nope")
+    finally:
+        repo_factory("kim").reset()
+
+
 def test_tenant_admin_manages_members_and_logs_it(repo_factory):
     morgan = repo_factory("morgan")
     people = {m["display_name"]: m for m in morgan.team_members()}

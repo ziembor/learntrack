@@ -1,6 +1,6 @@
 [project]
 name = "learntrack"
-version = "0.4.0"
+version = "0.4.1"
 description = "LearnTrack: personal learning roadmap, credentials and CPE tracker (milestone 1: clickable prototype)"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -8,7 +8,7 @@ dependencies = [
     "streamlit>=1.42",
     "plotly>=5.24",
     "pandas>=2.2",
-    "fastapi>=0.121",
+    "fastapi>=0.165",
     "uvicorn[standard]>=0.32",
     "sqlalchemy[asyncio]>=2.0.36",
     "asyncpg>=0.30",

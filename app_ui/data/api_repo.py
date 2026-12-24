@@ -70,6 +70,8 @@ class ApiRepository:
                 raise Forbidden(detail)
             if r.status_code == 422 and isinstance(detail, str):
                 raise Rejected(detail)
+            if r.status_code == 422 and isinstance(detail, list):  # one entry per field that the API refused
+                raise Rejected("; ".join(d.get("msg", "").removeprefix("Value error, ") for d in detail))
             raise ApiError(f"{r.request.method} {r.request.url.path} → {r.status_code}: {detail}")
         return r
 
@@ -300,6 +302,9 @@ class ApiRepository:
             body["cost_center_id"] = cost_center_id
         return self._send("PATCH", f"/admin/members/{member_id}", json=body).json()
 
+    def remove_member(self, member_id: str) -> None:
+        self._send("DELETE", f"/admin/members/{member_id}")
+
     def save_cost_center(self, cost_center: Record) -> Record:
         return self._send("POST", "/admin/cost-centers", json=cost_center).json()
 
@@ -314,6 +319,15 @@ class ApiRepository:
 
     def delete_domain(self, domain_id: str) -> None:
         self._send("DELETE", f"/admin/domains/{domain_id}")
+
+    def list_my_invites(self) -> list[Record]:
+        return self._get("/invites")
+
+    def accept_invite(self, invite_id: str) -> None:
+        self._send("POST", f"/invites/{invite_id}/accept")
+
+    def decline_invite(self, invite_id: str) -> None:
+        self._send("POST", f"/invites/{invite_id}/decline")
 
     def list_invites(self) -> list[Record]:
         return self._get("/admin/invites")

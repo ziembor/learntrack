@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import ClassVar, Literal, Self
+from typing import Any, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -27,6 +27,18 @@ class _In(BaseModel):
     model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
     # Optional in a partial update, so typed `| None`, but the column is NOT NULL: leaving out is fine, null is not.
     not_null: ClassVar[tuple[str, ...]] = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_nul(cls, data: Any) -> Any:
+        """PostgreSQL cannot store a NUL character."""
+        def has_nul(v: Any) -> bool:
+            if isinstance(v, str):
+                return "\0" in v
+            return any(map(has_nul, v.values() if isinstance(v, dict) else v)) if isinstance(v, (dict, list)) else False
+        if has_nul(data):
+            raise ValueError("The text contains a character that cannot be saved.")
+        return data
 
     @model_validator(mode="after")
     def _reject_null(self) -> Self:
@@ -64,7 +76,7 @@ class ActivityIn(_In):
     cost_currency: CurrencyT | None = None
     funding_source: FundingT | None = None
     provider_id: str | None = Field(None, max_length=64)  # learning source; null clears it
-    pathway: str | None = None
+    pathway: str | None = Field(None, max_length=500)
     comment: str | None = Field(None, max_length=4000)
     start_date: date | None = None
     end_date: date | None = None
@@ -107,26 +119,26 @@ class ProviderPatch(_In):
 
 class CredentialIn(_In):
     cert_id: str = Field(max_length=64)
-    name: str
+    name: str = Field(max_length=500)
     issuer: str = Field(max_length=64)
     kind: Literal["certification", "applied-skill"] = "certification"
     credential_number: str = Field("", max_length=128)
     earned: date | None = None
     expires: date | None = None
     source: str = Field("manual", max_length=32)
-    badge_url: str = ""
+    badge_url: str = Field("", max_length=2000)
 
 
 class CredentialPatch(_In):
     not_null = ("cert_id", "name", "issuer", "kind", "credential_number", "badge_url")
     cert_id: str | None = Field(None, max_length=64)
-    name: str | None = None
+    name: str | None = Field(None, max_length=500)
     issuer: str | None = Field(None, max_length=64)
     kind: Literal["certification", "applied-skill"] | None = None
     credential_number: str | None = Field(None, max_length=128)
     earned: date | None = None
     expires: date | None = None
-    badge_url: str | None = None
+    badge_url: str | None = Field(None, max_length=2000)
 
 
 class TranscriptIn(_In):
@@ -153,7 +165,7 @@ class CyclePatch(_In):
 
 class CpeEntryIn(_In):
     title: str = Field("", max_length=500)
-    category: str
+    category: str = Field(max_length=64)
     group: Literal["A", "B"] = "A"
     credits: float
     activity_date: date
@@ -163,7 +175,7 @@ class CpeEntryIn(_In):
     activity_id: str | None = None
 
 
-class NotificationsRead(BaseModel):
+class NotificationsRead(_In):
     """Mark these notifications read; `ids: null` marks all of them."""
 
-    ids: list[str] | None = None
+    ids: list[str] | None = Field(None, max_length=1000)

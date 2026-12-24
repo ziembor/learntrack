@@ -86,7 +86,10 @@ def add_auth_routes(app: FastAPI, settings: Settings, session_dep: Callable[...,
                        error: str | None = None, error_description: str | None = None):
         client = oidc(request)
         if error:
-            return _error_page(f"The sign-in provider said: {error_description or error}.", settings.ui_url)
+            # Anyone can write a link to this page, so its text is never shown, only logged.
+            log.warning("OIDC provider returned an error: %.100r %.500r", error, error_description)
+            return _error_page("The sign-in provider did not sign you in. Try again, or ask your administrator.",
+                               settings.ui_url)
         if not code or not state or request.cookies.get(LOGIN_COOKIE) != state:
             return _error_page("This sign-in link is not for this browser, or it was already used. Start again.",
                                settings.ui_url)

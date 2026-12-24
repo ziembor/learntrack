@@ -75,6 +75,13 @@ with members_tab:
         attempt(save, "Members updated")
     c2.caption("Managers / Auditors see the team views; Tenant Admins also manage this page. "
                "Every change is recorded in the audit log.")
+    names = {m["id"]: m["display_name"] for m in members}
+    with st.popover("Remove a member", icon=":material/person_remove:"):
+        leaver = st.selectbox("Member", list(names), index=None, format_func=names.get, placeholder="Choose a person")
+        st.caption("They are signed out and keep their learning data in a personal workspace. Managers here no longer "
+                   "see it, so download any CPE audit pack you need first.")
+        if st.button("Remove from the organisation", type="primary", disabled=leaver is None):
+            attempt(lambda: repo.remove_member(leaver), "Member removed")
 
 # ---- cost centers -----------------------------------------------------------------------------------
 with cc_tab:
@@ -140,12 +147,12 @@ with signin_tab:
                 attempt(lambda: repo.add_domain(dom, iss), f"@{dom.strip().lower()} sent for approval")
     with right:
         st.markdown("#### Invites")
-        st.caption("An invite lets one person join with a chosen role on their first sign-in, whatever their "
-                   "email domain. Their email must be verified by the sign-in provider.")
+        st.caption("An invite lets one person join with a chosen role, whatever their email domain. They are "
+                   "asked at sign-in and can decline. Their email must be verified by the sign-in provider.")
         for inv in repo.list_invites():
             c1, c2 = st.columns([5, 1], vertical_alignment="center")
             c1.markdown(f"**{inv['email']}** {badge(ROLE_LABELS[inv['role']], 'blue')} "
-                        f"{badge('joined', 'green') if inv['used'] else badge('pending', 'gray')}")
+                        f"{badge('joined', 'green') if inv['used'] else badge('declined', 'red') if inv['declined'] else badge('pending', 'gray')}")
             if c2.button("", key=f"rm_inv_{inv['id']}", icon=":material/delete:", help="Withdraw this invite"):
                 attempt(lambda inv=inv: repo.delete_invite(inv["id"]), f"Invite for {inv['email']} removed")
         with st.form("invite_form", clear_on_submit=True):

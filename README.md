@@ -295,14 +295,15 @@ A workspace is either **personal** (one learner, who administers it) or an **org
 | Role | Sees |
 |---|---|
 | Learner | Their own learning pages. The base currency is the organisation's and read-only. |
-| Manager / Auditor | Also **Team**: the skill matrix by knowledge area, the development items that colleagues chose to share, budgets per cost center, and CPE audit packs for any colleague. Every export is logged. |
+| Manager / Auditor | Also **Team**: the skill matrix by knowledge area, the development items that colleagues chose to share, budgets per cost center, and CPE audit packs for any colleague. Every export and every evidence file opened is logged. |
 | Tenant Admin | Also **Organisation**: roles and cost centers, email domains and invites, the base currency, and the audit log. An organisation always keeps at least one Tenant Admin. |
 | Platform Admin | Also **Platform**: every workspace, and new organisations. Set by the operator in `LEARNTRACK_PLATFORM_ADMINS` (comma-separated emails or demo users), never from the UI. |
 
-**Who joins an organisation.** It happens only at someone's first OIDC sign-in, and only when the provider says the email is verified: `email_verified: true`, or, from Microsoft Entra ID, which never sends that claim, `xms_edov: true` (set up in [docs/ENTRA.md](docs/ENTRA.md), step 4). The same verified email is what makes `LEARNTRACK_PLATFORM_ADMINS` apply.
-- an invite for that email joins them with the invited role;
-- otherwise, an email domain the organisation mapped to that sign-in provider joins them as a Learner, once a Platform Admin has approved it (ADR-24);
-- everyone else gets a personal workspace.
+**Who joins an organisation.** An email domain is checked at someone's first OIDC sign-in. Joining always needs an email that the provider marks as verified: `email_verified: true`, or, from Microsoft Entra ID, which never sends that claim, `xms_edov: true` (set up in [docs/ENTRA.md](docs/ENTRA.md), step 4). The same verified email is what makes `LEARNTRACK_PLATFORM_ADMINS` apply.
+- an email domain the organisation mapped to that sign-in provider joins them as a Learner, once a Platform Admin has approved it (ADR-24). An invite for that email sets their role;
+- everyone else gets a personal workspace. If someone invited their email, they are asked whether to join, now or at a later sign-in, and can decline (ADR-28).
+
+**Who leaves.** A Tenant Admin can remove a member. The person is signed out and keeps their learning data in a personal workspace.
 
 **Demo organisation.** *Kestrel Labs* (EUR) has four demo users: Morgan (Tenant Admin), Riley (Manager / Auditor), and Kim and Lee (Learners). It has two cost centers, SEC and CLOUD, and `kestrel.example` is mapped to the local mock provider. To try the domain join, sign in at the mock provider with claims like `{"email": "pat@kestrel.example", "email_verified": true}`. The `learntrack-ui` and `learntrack-api` launch configurations make `alex` a Platform Admin.
 

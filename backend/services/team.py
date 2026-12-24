@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.domain import development as dev
@@ -33,6 +33,7 @@ from backend.models import (
     TenantInvite,
     User,
 )
+from backend.services.membership import move_out
 from backend.services.store import (
     NotFound,
     WorkspaceStore,
@@ -165,7 +166,12 @@ class TeamService:
                 "cycle": cycle, "entries": entries, "evidence": evidence}
 
     async def member_evidence(self, member_id: Any, evidence_id: str) -> tuple[Record, bytes | None]:
-        return await self.member_store(await self.member(member_id)).evidence_payload(evidence_id)
+        user = await self.member(member_id)
+        meta, payload = await self.member_store(user).evidence_payload(evidence_id)
+        if payload is not None:
+            await self.audit("audit.evidence", "member", user.id,
+                             after={"evidence": meta["id"], "filename": meta["filename"]})
+        return meta, payload
 
     # ---- tenant admin ------------------------------------------------------------------------
     async def update_member(self, member_id: Any, fields: Record) -> Record:
@@ -192,6 +198,18 @@ class TeamService:
                              after={k: row["after_state"][k] for k in keep})
             await self.s.refresh(user)
         return self._member_dict(user, await self._cost_centers(), [])
+
+    async def remove_member(self, member_id: Any) -> None:
+        """Take someone out of the organisation. Their learning data leaves with them (ADR-28)."""
+        user = await self.member(member_id)
+        if user.id == self.actor.id:
+            raise ValueError("You cannot remove yourself. Ask another Tenant Admin.")
+        await self.audit("member.remove", "member", user.id,
+                         before={"name": user.display_name, "email": user.email, "role": user.role})
+        if user.email:  # the used invite must not block a new one
+            await self.s.execute(delete(TenantInvite).where(TenantInvite.tenant_id == self.tenant.id,
+                                                            TenantInvite.email == user.email.strip().lower()))
+        await move_out(self.s, user, self.tenant)
 
     async def list_cost_centers(self) -> list[Record]:
         return [{"id": str(c.id), "code": c.code, "name": c.name, "annual_budget": float(c.annual_budget),
@@ -310,18 +328,19 @@ class TeamService:
     async def list_invites(self) -> list[Record]:
         rows = await self.s.scalars(select(TenantInvite).where(TenantInvite.tenant_id == self.tenant.id)
                                     .order_by(TenantInvite.created_at.desc()))
-        return [{"id": str(i.id), "email": i.email, "role": i.role, "used": i.used_at is not None} for i in rows]
+        return [{"id": str(i.id), "email": i.email, "role": i.role, "used": i.used_at is not None,
+                 "declined": i.declined_at is not None} for i in rows]
 
     async def add_invite(self, email: str, role: str, tenant: Tenant | None = None) -> Record:
         email = (email or "").strip().lower()
-        if "@" not in email or role not in team.ROLES:
+        if not team.is_email(email) or role not in team.ROLES:
             raise ValueError("Enter an email address and a role.")
         tenant = tenant or self.tenant
         inv = TenantInvite(tenant_id=tenant.id, email=email, role=role)
         self.s.add(inv)
         await self._flush_unique("This person is already invited.")
         await self.audit("invite.add", "invite", inv.id, after={"email": email, "role": role}, tenant_id=tenant.id)
-        return {"id": str(inv.id), "email": email, "role": role, "used": False}
+        return {"id": str(inv.id), "email": email, "role": role, "used": False, "declined": False}
 
     async def delete_invite(self, invite_id: Any) -> None:
         inv = await self.s.scalar(select(TenantInvite).where(TenantInvite.id == _uuid(invite_id),

@@ -94,6 +94,7 @@ Morgan, **Organisation**:
 - [ ] **Members**: change Lee to Manager → Lee now sees **Team**. Try to demote yourself while the only Tenant Admin → refused with a message.
 - [ ] **Cost centers**: add one → **Save cost center**; **Remove** → its members become unassigned.
 - [ ] **Sign-in & invites**: **Add domain** adds a row marked *waiting for approval*; **Invite** adds a row; removing works.
+- [ ] **Remove a member** → choose Kim → Kim disappears from the list. Then, as Kim, **Reset demo data** in the sidebar puts Kim back.
 - [ ] **Currency**: change to USD → **Save currency** → Kim's totals now in USD.
 - [ ] **Learning sources**: add *Kestrel Labs training* → it shows for Kim and Lee in their roadmap picker; remove it → it is deleted (unused). Lee's AZ-500 course uses Kestrel Academy, so removing that one archives it and Lee still sees it on the course.
 - [ ] **Audit log**: every change above is listed with who and when; there is no edit or delete control.
