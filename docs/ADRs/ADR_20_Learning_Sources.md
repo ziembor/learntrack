@@ -8,7 +8,7 @@
 | Related | ADR-18 (tenants, roles, isolation without RLS), ADR-16 (RLS skipped), ADR-05 (mock behind a repository), req FR-1 (global catalog), FR-2 |
 
 ## Context
-`TODO.md` asks for a list of standard learning sources. Activities record their type, delivery method and funding, but not who provides the learning. FR-1 gives the Platform Admin a global catalog; none exists yet.
+`docs/TODO.md` asks for a list of standard learning sources. Activities record their type, delivery method and funding, but not who provides the learning. FR-1 gives the Platform Admin a global catalog; none exists yet.
 
 ## Discussion
 - **Question raised:** how should the list work?
@@ -62,5 +62,5 @@ Learning sources are providers with a link, kept in one table with a `platform`,
 - **Visibility.** Managers who see a member's activities would also see the names of that member's own sources. Assumed acceptable until the project owner says otherwise.
 
 ## Follow-ups
-- Build order: (1) table, platform list, read API and roadmap picker; (2) the learner's own list; (3) tenant and platform admin lists. Details in `TODO.md`.
+- Build order: (1) table, platform list, read API and roadmap picker; (2) the learner's own list; (3) tenant and platform admin lists. Details in `docs/TODO.md`.
 - Out of scope: importing or syncing from providers (FR-3), hiding platform entries per tenant, merging with the credential issuer list.

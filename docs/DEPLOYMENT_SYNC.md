@@ -24,13 +24,14 @@ database and not set from the UI (see README, *Organisations and roles*). The da
 
 The deployment runs a commit that is pinned explicitly. Move it to a newer commit as follows.
 
-1. **Choose the commit.** Normally the tip of `origin/main`, after the pull request is merged.
+1. **Choose the version.** Normally the tag of the newest [release](https://github.com/ziembor/learntrack/releases), for example `v0.4.0`;
+   use it wherever `<commit>` stands below. Between releases, take the tip of `origin/main`.
    ```bash
    git -C /root/repos/learntrack fetch origin --prune
    git -C /root/repos/learntrack log --oneline -1 origin/main
    ```
    The commit must be on GitHub: the build clones from there, not from the local checkout.
-2. **Read what changes.** Look for new migrations (`backend/migrations/versions/`) and new settings.
+2. **Read what changes.** Read *Upgrading* in the release notes (`docs/ChangeLogs`). Without a release, look for new migrations (`backend/migrations/versions/`) and new settings.
    ```bash
    git -C /opt/learntrack log --oneline <current>..<new>
    ```

@@ -343,6 +343,8 @@ GitHub Actions runs both on every pull request, with PostgreSQL and the mock sig
 
 `tests/test_auth.py` runs the whole sign-in flow against the mock provider. It is skipped unless `docker compose --profile oidc up -d` is running. Its unit tests (which emails count as verified, including Entra's `xms_edov`) always run.
 
+**Version:** the only place to change it is `version` in `pyproject.toml`; then run `uv lock`. The API and the sidebar read it from there (`backend/version.py`). What changed in each version: [docs/ChangeLogs](docs/ChangeLogs/README.md).
+
 `tests/test_pages.py` renders every learner page (Dashboard, Roadmap, Development, Credentials, CPE & evidence, Settings) on the demo data, for a personal learner (Alex) and an organisation learner (Kim), and fails on any exception or error message. Each page is opened through `app_ui/main.py`, as a user reaches it: pages link to each other with `st.page_link`, which only works inside the app's navigation. It also checks that Settings keeps the base currency read-only for organisation members. The organisation pages (Team, Organisation, Platform) are rendered per role in `tests/test_team.py`. These tests need no database.
 
 `tests/test_deploy.py` checks the container stack's compose file without starting it: the nine containers, read-only filesystems and users, published ports, network scopes, pgbouncer settings, and the opt-in mock provider. It is skipped when Docker isn't installed.

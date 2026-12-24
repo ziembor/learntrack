@@ -13,6 +13,7 @@ from app_ui.data.insights import PAGE_CPE, PAGE_ROADMAP
 from app_ui.data.repository import data_mode
 from app_ui.data.sidebar_view import glance, in_days
 from backend.domain.workspace import open_cycles
+from backend.version import VERSION
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 PAGE_DASHBOARD = "pages/01_dashboard.py"
@@ -112,8 +113,8 @@ def _prototype(repo: Any, profile: dict[str, Any], on_switch: Callable[[], None]
                     del st.session_state[k]
                 st.toast("Demo data reloaded", icon="🔄")
                 st.rerun()
-    if not auth:
-        st.caption(f"Prototype · {'demo data' if mode == 'mock' else 'API mode'}")
+    prototype = "" if auth else f" · prototype, {'demo data' if mode == 'mock' else 'API mode'}"
+    st.caption(f"LearnTrack {VERSION}{prototype}")
 
 
 def render(repo: Any, profile: dict[str, Any], today: date, on_switch: Callable[[], None],

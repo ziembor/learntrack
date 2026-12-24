@@ -2,7 +2,7 @@
 # Each container runs one process (its own `command:`), as UID 10001 on a read-only filesystem (ADR-19).
 # Build from the repository root: docker compose -f deploy/docker-compose.yml build
 
-FROM ghcr.io/astral-sh/uv:0.9 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 FROM python:3.13-slim-bookworm AS build
 COPY --from=uv /uv /usr/local/bin/uv
