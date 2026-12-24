@@ -21,6 +21,7 @@ from backend.api.schemas import (
     CredentialPatch,
     CycleIn,
     CyclePatch,
+    DevelopmentItemIn,
     NotificationsRead,
     ProfilePatch,
     ProviderIn,
@@ -193,6 +194,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.delete(f"{API}/activities/{{activity_id}}", status_code=204)
     async def delete_activity(activity_id: str, store: Store) -> None:
         await store.delete_activity(activity_id)
+
+    # ---- development (ADR-26) ---------------------------------------------------
+    @app.get(f"{API}/development")
+    async def development(store: Store) -> list[dict[str, Any]]:
+        return await store.list_development()
+
+    @app.post(f"{API}/development", status_code=201)
+    async def create_development_item(body: DevelopmentItemIn, store: Store) -> dict[str, Any]:
+        data = body.model_dump(exclude_unset=True)
+        if not all(data.get(f) for f in ("kind", "title", "perspective")):
+            raise HTTPException(422, "kind, title and perspective are required")
+        return await store.upsert_development(data)
+
+    @app.patch(f"{API}/development/{{item_id}}")
+    async def update_development_item(item_id: str, body: DevelopmentItemIn, store: Store) -> dict[str, Any]:
+        return await store.upsert_development(body.model_dump(exclude_unset=True) | {"id": item_id})
+
+    @app.delete(f"{API}/development/{{item_id}}", status_code=204)
+    async def delete_development_item(item_id: str, store: Store) -> None:
+        await store.delete_development(item_id)
 
     # ---- credentials ------------------------------------------------------------
     @app.get(f"{API}/credentials")

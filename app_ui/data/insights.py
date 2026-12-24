@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Iterable, Mapping
 
+from backend.domain.development import needs_review, to_rerate
 from backend.domain.enums import OPEN_STATUSES
 from backend.domain.workspace import profile_for, to_date
 
@@ -20,6 +21,7 @@ PAGE_ROADMAP = "pages/02_roadmap.py"
 PAGE_CREDENTIALS = "pages/03_credentials.py"
 PAGE_CPE = "pages/04_cpe_vault.py"
 PAGE_SETTINGS = "pages/05_admin.py"
+PAGE_DEVELOPMENT = "pages/09_development.py"
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ def attention_items(
     cycles: Iterable[tuple[Record, Any, Any]],
     entries: Iterable[Record],
     evidence_entry_ids: set[str],
+    development: Iterable[Record] = (),
 ) -> list[Attention]:
     items: list[Attention] = []
     activities = list(activities)
@@ -138,6 +141,14 @@ def attention_items(
                 "info", f"Exam **{a.get('code') or a['title']}** in {days} days ({exam:%d %b}).",
                 PAGE_ROADMAP, "Open roadmap", days,
             ))
+
+    by_id = {a["id"]: a for a in activities if a.get("id")}
+    to_review = sum(1 for i in development if needs_review(i, today) or to_rerate(i, by_id))
+    if to_review:
+        items.append(Attention(
+            "info", f"{to_review} development item{'s' if to_review != 1 else ''} to review.",
+            PAGE_DEVELOPMENT, "Review", 997,
+        ))
 
     unlogged = [a for a in activities if a.get("status") == "done" and a.get("actual_minutes") is None
                 and counts_for_year(a, today)]

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend import fixtures
+from backend.domain import development as dev
 from backend.domain import team
 from backend.domain.enums import Currency
 from backend.domain.providers import PLATFORM_PROVIDERS, remove_in_list, upsert_in_list
@@ -149,6 +150,12 @@ class MockTeamMixin:
     def team_skill_matrix(self, cost_center_id: str | None = None) -> Record:
         org = self._need("manager")
         return team.skill_matrix(self._member_data(org, cost_center_id), self.today)
+
+    def team_development(self, cost_center_id: str | None = None) -> list[Record]:
+        self._need("manager")
+        return dev.team_view({"member": m, "items": self._colleague(m["id"])["development"]}
+                             for m in self.team_members()
+                             if not cost_center_id or m["cost_center_id"] == cost_center_id)
 
     def team_budget(self, year: int | None = None) -> list[Record]:
         org = self._need("manager")

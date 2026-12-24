@@ -37,6 +37,7 @@ This folder records every architectural and direction-setting decision for Learn
 | [ADR-23](ADR_23_Several_CPE_Cycles_Per_Certification.md) | Several CPE cycles per certification, with automatic rollover | Accepted | 2026-12-24 | Domain / Data | Uses the rollover rule of ADR-08 |
 | [ADR-24](ADR_24_Platform_Admin_Approves_Email_Domains.md) | A Platform Admin approves email domains | Accepted | 2026-12-24 | Security | Changes the domain mapping of ADR-18 |
 | [ADR-25](ADR_25_CI_And_Ruff.md) | GitHub Actions runs the tests, and Ruff checks the code | Accepted | 2026-12-24 | Tooling | Adds the CI job ADR-12 asks for |
+| [ADR-26](ADR_26_Personal_Development_Items.md) | Personal development items: skills and practices in four perspectives | Accepted (starter lists to be reviewed) | 2026-12-24 | Domain / UX | Adds to the roadmap; adds a team view to ADR-18 |
 
 ## Open questions (not yet decided)
 
@@ -46,6 +47,7 @@ This folder records every architectural and direction-setting decision for Learn
 | ADR-17 | PDF catalog parsing needs a real input: a sample PDF course catalog, whose layout the requirements don't describe. Nothing is built against invented formats. | Project owner |
 | ADR-19 | Sign in once against a real Microsoft Entra tenant (`docs/ENTRA.md`, step 7c). Everything up to that point was verified with the mock provider. Needs a tenant where you can register an app. | Project owner |
 | ADR-20 | Learning sources: is it acceptable that Managers see the names of a member's own sources; where are platform list changes audited? | Project owner |
+| ADR-26 | Review the starter lists for skills and practices (`backend/domain/development_catalog.py`): are the items, suggested perspectives and targets right? They are the assistant's drafts. | Project owner |
 
 ### Resolved
 

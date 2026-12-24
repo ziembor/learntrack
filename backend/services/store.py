@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend import fixtures
+from backend.domain import development as dev
 from backend.domain import team
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import ValidationResult
@@ -28,6 +29,8 @@ from backend.models import (
     CpeCycle,
     CpeEntry,
     Credential,
+    DevelopmentItem,
+    DevelopmentItemActivity,
     EvidenceBlob,
     EvidenceFile,
     FxRate,
@@ -75,6 +78,11 @@ def activity_dict(a: LearningActivity) -> Record:
     rec = {"id": str(a.id)} | {f: _iso(getattr(a, f)) for f in ACTIVITY_FIELDS}
     rec["baseline_cpe"] = _iso(a.baseline_cpe)
     return rec
+
+
+def development_dict(d: DevelopmentItem) -> Record:
+    """Without the linked activities: list_development adds them."""
+    return {"id": str(d.id)} | {f: _iso(getattr(d, f)) for f in dev.FIELDS}
 
 
 def provider_dict(p: LearningProvider) -> Record:
@@ -304,6 +312,61 @@ class WorkspaceStore:
     async def delete_activity(self, activity_id: Any) -> None:
         row = await self._activity(activity_id)
         await self.s.delete(row)
+        await self.s.flush()
+
+    # ---- development (ADR-26) -------------------------------------------------
+    async def list_development(self) -> list[Record]:
+        rows = await self.s.scalars(self._scope(DevelopmentItem).order_by(DevelopmentItem.id))
+        items = {d.id: development_dict(d) | {"activity_ids": [], "rated_ids": []} for d in rows}
+        links = await self.s.scalars(
+            select(DevelopmentItemActivity).where(DevelopmentItemActivity.item_id.in_(list(items)))
+            .order_by(DevelopmentItemActivity.activity_id))
+        for link in links:
+            items[link.item_id]["activity_ids"].append(str(link.activity_id))
+            if link.rated:
+                items[link.item_id]["rated_ids"].append(str(link.activity_id))
+        return list(items.values())
+
+    async def _development_item(self, item_id: Any) -> DevelopmentItem:
+        row = await self.s.scalar(self._scope(DevelopmentItem).where(DevelopmentItem.id == _uuid(item_id)))
+        if row is None:
+            raise NotFound(item_id)
+        return row
+
+    async def upsert_development(self, data: Record, fixture: bool = False) -> Record:
+        """Create (no id) or partial update. `fixture`: demo data that brings its own dates."""
+        row = await self._development_item(data["id"]) if data.get("id") else None
+        corporate = self.tenant.kind == "corporate"
+        values = (dev.from_fixture(data, self.today, corporate) if fixture else
+                  dev.apply_changes(data, row and development_dict(row), self.today, corporate))
+        if row is None:
+            row = DevelopmentItem(tenant_id=self.tenant.id, user_id=self.user.id, **values)
+            self.s.add(row)
+        else:
+            for k, v in values.items():
+                setattr(row, k, v)
+        await self._flush_unique(dev.DUPLICATE_STARTER)
+        links = {link.activity_id: link for link in await self.s.scalars(
+            select(DevelopmentItemActivity).where(DevelopmentItemActivity.item_id == row.id))}
+        if "activity_ids" in data:
+            # Only the caller's own activities: _activity raises NotFound for anything else.
+            wanted = {(await self._activity(i)).id for i in data["activity_ids"] or ()}
+            for i in set(links) - wanted:
+                await self.s.delete(links.pop(i))
+            for i in wanted - set(links):
+                links[i] = DevelopmentItemActivity(item_id=row.id, activity_id=i, tenant_id=self.tenant.id, rated=False)
+                self.s.add(links[i])
+        if fixture or dev.is_review(data):
+            rated = ({_uuid(i) for i in data.get("rated_ids", ())} if fixture else set(await self.s.scalars(
+                self._scope(LearningActivity).with_only_columns(LearningActivity.id)
+                .where(LearningActivity.status == "done"))))
+            for i, link in links.items():
+                link.rated = i in rated
+        await self.s.flush()
+        return next(d for d in await self.list_development() if d["id"] == str(row.id))
+
+    async def delete_development(self, item_id: Any) -> None:
+        await self.s.delete(await self._development_item(item_id))
         await self.s.flush()
 
     # ---- credentials ------------------------------------------------------
@@ -616,6 +679,7 @@ class WorkspaceStore:
         return {
             "profile": self.profile(),
             "activities": await self.list_activities(),
+            "development": await self.list_development(),
             "credentials": await self.list_credentials(),
             "cycles": await self.list_cycles(),
             "passed_exams": await self.passed_exams(),
@@ -631,7 +695,8 @@ class WorkspaceStore:
             select(EvidenceFile.blob_id).join(CpeEntry, CpeEntry.id == EvidenceFile.entry_id)
             .where(CpeEntry.user_id == self.user.id)))
         # Activities before learning sources: an activity refers to its source (ADR-20).
-        for model in (Notification, CpeEntry, CpeCycle, PassedExam, Credential, LearningActivity, LearningProvider):
+        for model in (Notification, CpeEntry, CpeCycle, PassedExam, Credential, DevelopmentItem, LearningActivity,
+                      LearningProvider):
             await self.s.execute(delete(model).where(model.user_id == self.user.id))  # evidence_files cascade
         await self.s.flush()
         await self._drop_unused_blobs(blob_ids)

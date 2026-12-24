@@ -7,6 +7,7 @@ from typing import ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from backend.domain.development import MAX_FREQUENCY, MAX_NOTE, MAX_TITLE
 from backend.domain.mslearn_transcript import MAX_CHARS
 
 ActivityTypeT = Literal["exam", "refresh", "course", "esi-course", "blended-course", "workshop", "webinar",
@@ -68,6 +69,27 @@ class ActivityIn(_In):
     start_date: date | None = None
     end_date: date | None = None
     exam_date: date | None = None
+
+
+class DevelopmentItemIn(_In):
+    """Create (no id) or partial update. Which fields belong to a skill or a practice: backend.domain.development."""
+
+    not_null = ("kind", "title", "perspective", "target_level", "frequency", "practice_state", "note", "shared",
+                "activity_ids", "achieved", "reviewed")
+    kind: Literal["skill", "practice"] | None = None
+    title: str | None = Field(None, min_length=1, max_length=MAX_TITLE)
+    knowledge_area: AreaT | None = None
+    perspective: Literal["yesterday", "today", "year", "future"] | None = None
+    current_level: int | None = Field(None, ge=0, le=4)  # null: not assessed
+    target_level: int | None = Field(None, ge=1, le=4)
+    frequency: str | None = Field(None, max_length=MAX_FREQUENCY)
+    practice_state: Literal["not-started", "sometimes", "regularly"] | None = None
+    note: str | None = Field(None, max_length=MAX_NOTE)
+    shared: bool | None = None
+    starter_code: str | None = Field(None, max_length=64)
+    activity_ids: list[str] | None = Field(None, max_length=100)
+    achieved: bool | None = None  # false reopens
+    reviewed: bool | None = None  # "still right": nothing else changes
 
 
 class ProviderIn(_In):

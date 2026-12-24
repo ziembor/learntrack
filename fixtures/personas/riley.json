@@ -74,6 +74,10 @@
       "pathway": ""
     }
   ],
+  "development": [
+    {"id": "ri-d01", "kind": "skill", "title": "Mentoring and giving useful feedback", "knowledge_area": "Strategy", "perspective": "today", "current_level": 2, "target_level": 4, "starter_code": "wrk-mentoring", "reviewed_on": "2026-11-05", "activity_ids": ["ri-a02"], "rated_ids": ["ri-a02"]},
+    {"id": "ri-d02", "kind": "practice", "title": "Run or join an incident tabletop exercise", "knowledge_area": "Security", "perspective": "year", "frequency": "every quarter", "practice_state": "sometimes", "starter_code": "sec-tabletop", "reviewed_on": "2026-11-05", "shared": true}
+  ],
   "credentials": [
     {
       "id": "ri-c01",

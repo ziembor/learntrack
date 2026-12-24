@@ -132,6 +132,19 @@ class ApiRepository:
     def delete_activity(self, activity_id: str) -> None:
         self._send("DELETE", f"/activities/{activity_id}")
 
+    # ---- development (ADR-26) -------------------------------------------------------
+    def list_development(self) -> list[Record]:
+        return self._get("/development")
+
+    def upsert_development(self, item: Record) -> Record:
+        body = {k: v for k, v in item.items() if k != "id"}
+        if item.get("id"):
+            return self._send("PATCH", f"/development/{item['id']}", json=body).json()
+        return self._send("POST", "/development", json=body).json()
+
+    def delete_development(self, item_id: str) -> None:
+        self._send("DELETE", f"/development/{item_id}")
+
     # ---- credentials + transcript import ------------------------------------------
     def list_credentials(self) -> list[Record]:
         return self._get("/credentials")
@@ -256,6 +269,9 @@ class ApiRepository:
 
     def team_skill_matrix(self, cost_center_id: str | None = None) -> Record:
         return self._get("/team/skills", cost_center_id=cost_center_id)
+
+    def team_development(self, cost_center_id: str | None = None) -> list[Record]:
+        return self._get("/team/development", cost_center_id=cost_center_id)
 
     def team_budget(self, year: int | None = None) -> list[Record]:
         return self._get("/team/budget", year=year)

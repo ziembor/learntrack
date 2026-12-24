@@ -26,6 +26,11 @@ def badge(text: str, color: str = "gray") -> str:
     return f":{color}-badge[{text}]"
 
 
+def escape_md(text: str) -> str:
+    """User text shown as it was typed, with no Markdown, links or colours."""
+    return "".join(f"\\{ch}" if ch in "\\`*_[]<>:$~#" else ch for ch in text)
+
+
 def status_badge(status: str) -> str:
     return badge(status, GROUP_COLORS.get(status_group(status), "gray"))
 

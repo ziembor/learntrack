@@ -18,6 +18,7 @@ from typing import Any
 from app_ui.data.mock_team import MockTeamMixin, platform_rows
 from backend import fixtures
 from backend.domain.alerts import expiry_notification
+from backend.domain import development as dev
 from backend.domain import workspace as ws
 from backend.domain.cpe_rules import CycleProgress, ValidationResult
 from backend.domain.mslearn_transcript import parse_transcript
@@ -42,6 +43,7 @@ class MockRepository(MockTeamMixin):
             store[persona_id] = state
             self._s: Record = state
             self._seed_providers()
+            self._seed_development()
         else:
             self._s = store[persona_id]
 
@@ -57,6 +59,12 @@ class MockRepository(MockTeamMixin):
                 if found is None:
                     raise ValueError(f"Fixture {self.persona_id}: no learning source with code {code!r}")
                 activity["provider_id"] = found["id"]
+
+    def _seed_development(self) -> None:
+        self._s["development"] = [
+            self._development_record(raw["id"], dev.from_fixture(raw, self.today, self._org() is not None),
+                                     raw.get("activity_ids", []), raw.get("rated_ids", []))
+            for raw in self._s.get("development", [])]
 
     def _find_source(self, code: str) -> Record | None:
         """Same precedence as the API's provider_id_for_code: own, then organisation, then platform."""
@@ -135,6 +143,48 @@ class MockRepository(MockTeamMixin):
 
     def delete_activity(self, activity_id: str) -> None:
         self._s["activities"] = [a for a in self._s["activities"] if a["id"] != activity_id]
+        for item in self._s["development"]:
+            for key in ("activity_ids", "rated_ids"):
+                item[key] = [i for i in item[key] if i != activity_id]
+
+    # ---- development (ADR-26) -----------------------------------------------
+    @staticmethod
+    def _development_record(item_id: str, values: Record, activity_ids: list[str], rated_ids: list[str]) -> Record:
+        dates = {k: v.isoformat() if isinstance(v, date) else v for k, v in values.items()}
+        return {"id": item_id, **dates, "activity_ids": list(activity_ids), "rated_ids": list(rated_ids)}
+
+    def list_development(self) -> list[Record]:
+        return copy.deepcopy(self._s["development"])
+
+    def upsert_development(self, item: Record) -> Record:
+        rows = self._s["development"]
+        at = next((n for n, r in enumerate(rows) if r["id"] == item["id"]), None) if item.get("id") else None
+        if item.get("id") and at is None:
+            raise KeyError(item["id"])
+        current = None if at is None else rows[at]
+        values = dev.apply_changes(item, current, self.today, self._org() is not None)
+        if current is None and values["starter_code"] and any(
+                r["starter_code"] == values["starter_code"] for r in rows):
+            raise ValueError(dev.DUPLICATE_STARTER)
+        activities = {a["id"]: a for a in self._s["activities"]}
+        old = current or {"activity_ids": [], "rated_ids": []}
+        linked = list(dict.fromkeys(item["activity_ids"] or ())) if "activity_ids" in item else old["activity_ids"]
+        if unknown := [i for i in linked if i not in activities]:
+            raise KeyError(unknown[0])
+        rated = (dev.finished_links({"activity_ids": linked}, activities) if dev.is_review(item)
+                 else [i for i in old["rated_ids"] if i in linked])
+        record = self._development_record(current["id"] if current else _new_id("d"), values, linked, rated)
+        if current is None:
+            rows.append(record)
+        else:
+            rows[at] = record
+        return copy.deepcopy(record)
+
+    def delete_development(self, item_id: str) -> None:
+        kept = [r for r in self._s["development"] if r["id"] != item_id]
+        if len(kept) == len(self._s["development"]):
+            raise KeyError(item_id)
+        self._s["development"] = kept
 
     # ---- credentials + transcript import ----------------------------------
     def list_credentials(self) -> list[Record]:

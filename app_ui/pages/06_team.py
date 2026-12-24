@@ -1,4 +1,4 @@
-"""Team page (Manager / Auditor and up, organisation workspaces; ADR-18): skills, budgets, audit packs."""
+"""Team page (Manager / Auditor and up, organisation workspaces; ADR-18): skills, development, budgets, audit packs."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import streamlit as st
 from app_ui.components.widgets import badge, empty_state, money, num
 from app_ui.data.cpe_view import audit_pack
 from app_ui.data.repository import get_repo
+from backend.domain import development as dev
 from backend.domain.team import ROLE_LABELS
 
 repo = get_repo()
@@ -29,7 +30,8 @@ except KeyError:
     st.stop()
 
 cc_label = {c["id"]: f"{c['code']} · {c['name']}" for c in cost_centers}
-skills_tab, budget_tab, audit_tab = st.tabs(["Skill matrix", "Budgets", "Audit packs"], key="team_tabs")
+skills_tab, dev_tab, budget_tab, audit_tab = st.tabs(["Skill matrix", "Development", "Budgets", "Audit packs"],
+                                                     key="team_tabs")
 
 # ---- skill matrix ------------------------------------------------------------------------------
 with skills_tab:
@@ -58,6 +60,27 @@ with skills_tab:
         )
         st.caption("Hours count finished roadmap items only: real effort when logged, otherwise the planned "
                    "duration. \"None\" means no finished work in that area.")
+
+# ---- development (ADR-26) ------------------------------------------------------------------------
+with dev_tab:
+    pick = st.segmented_control("Cost center", ["all", *cc_label], default="all", key="team_dev_cc",
+                                format_func=lambda k: "Everyone" if k == "all" else cc_label[k]) or "all"
+    rows = []
+    for m in repo.team_development(None if pick == "all" else pick):
+        for i in m["items"]:
+            skill = i["kind"] == "skill"
+            now = "Not assessed" if skill and i["current_level"] is None else (
+                dev.LEVEL_LABELS[i["current_level"]] if skill else dev.STATE_LABELS[i["practice_state"]])
+            rows.append({"Member": m["member"]["display_name"], "Perspective": dev.PERSPECTIVE_LABELS[i["perspective"]],
+                         "Skill or practice": i["title"], "Area": i["knowledge_area"] or "—", "Now": now,
+                         "Target": dev.LEVEL_LABELS[i["target_level"]] if skill else i["frequency"] or "Regularly",
+                         "Levels to go": dev.gap(i), "Achieved": i["achieved_on"]})
+    if not rows:
+        empty_state("Nobody has shared a development item yet.",
+                    "Each person decides which of their items managers can see.")
+    else:
+        st.dataframe(pd.DataFrame(rows).astype({"Levels to go": "Int64"}), hide_index=True, width="stretch")
+    st.caption("Only items that people chose to share. Their notes and everything else on their plan stay private.")
 
 # ---- budgets --------------------------------------------------------------------------------------
 with budget_tab:

@@ -151,6 +151,44 @@ class LearningActivity(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
+class DevelopmentItem(Base):
+    """A skill or practice on the learner's development plan (ADR-26). Private unless `shared`."""
+
+    __tablename__ = "development_items"
+    __table_args__ = (UniqueConstraint("user_id", "starter_code", name="development_items_starter_key"),
+                      Index("ix_development_items_tenant", "tenant_id", "id"))
+    id: Mapped[uuid.UUID] = _pk()
+    tenant_id: Mapped[uuid.UUID] = _tenant()
+    user_id: Mapped[uuid.UUID] = _user()
+    kind: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(Text)
+    knowledge_area: Mapped[str | None] = mapped_column(String(32))
+    perspective: Mapped[str] = mapped_column(String(16))
+    current_level: Mapped[int | None] = mapped_column(SmallInteger)  # NULL: not assessed yet
+    target_level: Mapped[int | None] = mapped_column(SmallInteger)
+    frequency: Mapped[str] = mapped_column(Text, server_default="")
+    practice_state: Mapped[str | None] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(Text, server_default="")
+    shared: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    starter_code: Mapped[str | None] = mapped_column(String(64))
+    reviewed_on: Mapped[date] = mapped_column(Date)
+    achieved_on: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class DevelopmentItemActivity(Base):
+    """A roadmap activity that helps with an item. `rated`: it was done when the learner last rated the item."""
+
+    __tablename__ = "development_item_activities"
+    __table_args__ = (Index("development_item_activities_activity_idx", "activity_id"),)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("development_items.id", ondelete="CASCADE"), primary_key=True)
+    activity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("learning_activities.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = _tenant()
+    rated: Mapped[bool] = mapped_column(Boolean, server_default="false")
+
+
 class Credential(Base):
     __tablename__ = "credentials"
     __table_args__ = (UniqueConstraint("user_id", "cert_id"), Index("ix_credentials_tenant", "tenant_id", "id"))

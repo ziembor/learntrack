@@ -77,6 +77,7 @@ else:
             "My learning": [
                 st.Page(HERE / "pages/01_dashboard.py", title="Dashboard", icon="📊", url_path="dashboard", default=True),
                 st.Page(HERE / "pages/02_roadmap.py", title="Roadmap", icon="🗺️", url_path="roadmap"),
+                st.Page(HERE / "pages/09_development.py", title="Development", icon="🌱", url_path="development"),
                 st.Page(HERE / "pages/03_credentials.py", title="Credentials", icon="🏅", url_path="credentials"),
                 st.Page(HERE / "pages/04_cpe_vault.py", title="CPE & evidence", icon="🗂️", url_path="cpe"),
             ],
