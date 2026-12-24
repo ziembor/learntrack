@@ -77,6 +77,11 @@
       "pathway": ""
     }
   ],
+  "development": [
+    {"id": "ki-d01", "kind": "skill", "title": "Incident response: contain, investigate, recover, report", "knowledge_area": "Security", "perspective": "today", "current_level": 2, "target_level": 3, "starter_code": "sec-incident", "reviewed_on": "2026-11-10", "shared": true, "activity_ids": ["ki-a02"], "rated_ids": ["ki-a02"], "note": "Ask Riley for a place in the next exercise."},
+    {"id": "ki-d02", "kind": "skill", "title": "Networking for defenders: TCP/IP, DNS, TLS, proxies", "knowledge_area": "Security", "perspective": "yesterday", "current_level": 1, "target_level": 3, "starter_code": "sec-network-basics", "reviewed_on": "2026-11-10", "note": "I hide this gap in meetings; fix it first."},
+    {"id": "ki-d03", "kind": "practice", "title": "Hunt for one threat hypothesis in the logs", "knowledge_area": "Security", "perspective": "year", "frequency": "every month", "practice_state": "not-started", "starter_code": "sec-hunt", "reviewed_on": "2026-11-10"}
+  ],
   "credentials": [
     {
       "id": "ki-c01",

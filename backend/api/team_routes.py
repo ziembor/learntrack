@@ -88,6 +88,10 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
     async def skills(svc: Manager, cost_center_id: str | None = Query(None)) -> dict[str, Any]:
         return await svc.skill_matrix(cost_center_id)
 
+    @r.get("/team/development")
+    async def shared_development(svc: Manager, cost_center_id: str | None = Query(None)) -> list[dict[str, Any]]:
+        return await svc.shared_development(cost_center_id)
+
     @r.get("/team/budget")
     async def budget(svc: Manager, year: int | None = Query(None)) -> list[dict[str, Any]]:
         return await svc.budget(year or svc.store.today.year)

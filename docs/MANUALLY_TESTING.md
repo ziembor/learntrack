@@ -36,6 +36,12 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 - [ ] **Timeline** tab shows items with dates on a time axis.
 - [ ] Edit an item → **Delete permanently** → it is gone from Board, Grid and Dashboard.
 
+### 3a. Development (Alex)
+- [ ] **Development** shows four columns. **Add from starter lists**, tick two items, change one perspective → both appear as "Not assessed", and the list no longer offers them.
+- [ ] Change **Level now** on a card → the number of levels to go changes at once. At the target, **Mark as achieved** appears; the item moves to **Achieved**, and **Reopen** brings it back.
+- [ ] **Plan** on a card adds an activity → it is on the Roadmap, and the card counts it. Set that activity to `done` → the card asks whether anything has changed.
+- [ ] As **Kim**, edit an item and turn on **Share with my managers**. As **Riley**, **Team → Development** shows that item but not its note. Turn it off again → it is gone.
+
 ## 4. Credentials
 
 - [ ] Cards under **Your credentials**, and the **Renewal timeline** chart.
@@ -80,7 +86,7 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 | As | Sidebar shows | Check |
 |---|---|---|
 | **Kim** (Learner) | no Team, Organisation, Platform | Opening `/team` directly → message "needs the Manager / Auditor role", no data |
-| **Riley** (Manager / Auditor) | **Team** | Tabs **Skill matrix**, **Budgets**, **Audit packs**; download Kim's audit pack → the export appears in Morgan's audit log |
+| **Riley** (Manager / Auditor) | **Team** | Tabs **Skill matrix**, **Development**, **Budgets**, **Audit packs**; download Kim's audit pack → the export appears in Morgan's audit log |
 | **Morgan** (Tenant Admin) | **Team**, **Organisation** | See below |
 | **Alex** (Platform Admin, personal workspace) | **Platform**, no Team | See below |
 

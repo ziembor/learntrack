@@ -19,9 +19,10 @@ class Glance:
 
 
 def glance(today: date, activities: Iterable[Record], credentials: Iterable[Record],
-           cycles: list[tuple[Record, Any, Any]], entries: Iterable[Record], evidence_entry_ids: set[str]) -> Glance:
+           cycles: list[tuple[Record, Any, Any]], entries: Iterable[Record], evidence_entry_ids: set[str],
+           development: Iterable[Record] = ()) -> Glance:
     activities, credentials = list(activities), list(credentials)
-    items = attention_items(today, activities, credentials, cycles, entries, evidence_entry_ids)
+    items = attention_items(today, activities, credentials, cycles, entries, evidence_entry_ids, development)
     urgent = sum(1 for i in items if i.severity == "critical")
     # Deadlines only: a start date is not something you can miss.
     events = [e for e in agenda(today, activities, credentials, [r for r, _, _ in cycles], horizon_days=365)

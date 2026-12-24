@@ -51,7 +51,7 @@ def _notifications(repo: Any, today: date) -> None:
 def _at_a_glance(repo: Any, today: date) -> None:
     cycles = open_cycles(repo.cycle_summary())
     g = glance(today, repo.list_activities(), repo.list_credentials(), cycles, repo.list_cpe_entries(),
-               {e["entry_id"] for e in repo.list_evidence()})
+               {e["entry_id"] for e in repo.list_evidence()}, repo.list_development())
     st.markdown("**At a glance**")
     if cycles:
         rec, prog, _ = cycles[0]

@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.domain import development as dev
 from backend.domain import team
 from backend.domain import workspace as ws
 from backend.domain.enums import Currency
@@ -24,6 +25,7 @@ from backend.models import (
     CostCenter,
     CpeCycle,
     Credential,
+    DevelopmentItem,
     LearningActivity,
     LearningProvider,
     Tenant,
@@ -38,6 +40,7 @@ from backend.services.store import (
     activity_dict,
     credential_dict,
     cycle_dict,
+    development_dict,
     provider_dict,
     provider_list,
     remove_provider,
@@ -117,11 +120,11 @@ class TeamService:
         return [{"member": m, "activities": activities.get(m["id"], []), "credentials": credentials.get(m["id"], [])}
                 for m in members]
 
-    async def _by_member(self, model: Any, to_dict: Callable[[Any], Record], ids: list[uuid.UUID]
-                         ) -> dict[str, list[Record]]:
+    async def _by_member(self, model: Any, to_dict: Callable[[Any], Record], ids: list[uuid.UUID],
+                         *where: Any) -> dict[str, list[Record]]:
         """One query for these members' rows, grouped by member id."""
-        rows = await self.s.scalars(select(model).where(model.tenant_id == self.tenant.id, model.user_id.in_(ids))
-                                    .order_by(model.id))
+        rows = await self.s.scalars(select(model).where(model.tenant_id == self.tenant.id, model.user_id.in_(ids),
+                                                         *where).order_by(model.id))
         out: dict[str, list[Record]] = {}
         for row in rows:
             out.setdefault(str(row.user_id), []).append(to_dict(row))
@@ -130,6 +133,14 @@ class TeamService:
     # ---- manager views -------------------------------------------------------------------
     async def skill_matrix(self, cost_center_id: str | None = None) -> Record:
         return team.skill_matrix(await self._member_data(cost_center_id), self.store.today)
+
+    async def shared_development(self, cost_center_id: str | None = None) -> list[Record]:
+        """Only what each member chose to share (ADR-26). Private items are not read from the database at all."""
+        members = [m for m in await self.list_members()
+                   if not cost_center_id or m["cost_center_id"] == cost_center_id]
+        items = await self._by_member(DevelopmentItem, development_dict, [_uuid(m["id"]) for m in members],
+                                      DevelopmentItem.shared.is_(True))
+        return dev.team_view({"member": m, "items": items.get(m["id"], [])} for m in members)
 
     async def budget(self, year: int) -> list[Record]:
         fx = await self.store.fx_info()

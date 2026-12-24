@@ -139,6 +139,9 @@ async def load_persona(session: AsyncSession, user: User, tenant: Tenant) -> Non
                 raise ValueError(f"Fixture {user.dev_login}: no learning source with code {code!r}")
         saved = await store.upsert_activity(activity)
         activity_ids[a["id"]] = saved["id"]
+    for d in data.get("development", []):
+        links = {k: [activity_ids[i] for i in d.get(k, [])] for k in ("activity_ids", "rated_ids")}
+        await store.upsert_development({k: v for k, v in d.items() if k != "id"} | links, fixture=True)
     for c in data["credentials"]:
         await store.add_credential({k: v for k, v in c.items() if k != "id"})
     for code in data["passed_exams"]:

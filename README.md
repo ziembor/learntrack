@@ -1,5 +1,5 @@
 # learnTracker
-Simple self-learning tracker: a personal learning roadmap, the credentials you hold, and the CPE credits that keep them valid.
+Simple self-learning tracker: a personal learning roadmap, the skills and practices you want to develop, the credentials you hold, and the CPE credits that keep them valid.
 
 The target architecture (LearnTrack Pro: FastAPI, PostgreSQL 19, OIDC, multi-tenant) is described in [`req/`](req/).
 Development started with the **end-user experience**:
@@ -295,7 +295,7 @@ A workspace is either **personal** (one learner, who administers it) or an **org
 | Role | Sees |
 |---|---|
 | Learner | Their own learning pages. The base currency is the organisation's and read-only. |
-| Manager / Auditor | Also **Team**: the skill matrix by knowledge area, budgets per cost center, and CPE audit packs for any colleague. Every export is logged. |
+| Manager / Auditor | Also **Team**: the skill matrix by knowledge area, the development items that colleagues chose to share, budgets per cost center, and CPE audit packs for any colleague. Every export is logged. |
 | Tenant Admin | Also **Organisation**: roles and cost centers, email domains and invites, the base currency, and the audit log. An organisation always keeps at least one Tenant Admin. |
 | Platform Admin | Also **Platform**: every workspace, and new organisations. Set by the operator in `LEARNTRACK_PLATFORM_ADMINS` (comma-separated emails or demo users), never from the UI. |
 
@@ -318,6 +318,10 @@ A learning source is where an activity is learnt (Microsoft Learn, ISC2, a local
 
 On the roadmap a learner picks from the platform list, their organisation's list and their own. Removing a source that an activity uses **archives** it: pickers stop offering it, and the activities that have it keep it. An unused source is deleted. Links must start with `http://` or `https://`. Changes to the organisation list are in the audit log; changes to the platform list are not yet (where they belong is still open, see ADR-20).
 
+## Development plan
+
+The **Development** page holds skills and practices in four perspectives that you choose yourself: **Yesterday** (I should already know this, but there are gaps), **Today**, **Coming year** and **Future**. A skill has a level now and a target level (0 None, 1 Aware, 2 With help, 3 On my own, 4 Can teach); a practice has a frequency and a state. Start from the starter lists (`backend/domain/development_catalog.py`) or add your own. Items can be linked to roadmap activities. The page asks you to review Coming year items after 90 days, Future items after 180 days, and any item when a linked activity is finished; it never changes a level itself. In an organisation, items are private until you share them one by one; managers never see your notes. Rules: `backend/domain/development.py`; decision: ADR-26.
+
 ## Roadmap import and export
 
 **Import / export** on the Roadmap page exports the whole roadmap as CSV (semicolon-separated, UTF-8 with a BOM) or Excel. Learning sources are written by name, priorities by label. The last column, **Id**, identifies the activity: an import changes the activity with that Id. Rows without an Id, or with an Id that is not on the roadmap (for example a deleted activity, or a file from another roadmap), are added as new activities. Import never deletes. A file with any problem imports nothing; the page lists the problems by row. Files up to 2 MB and 2000 rows. Logic: `app_ui/data/roadmap_io.py`.
@@ -339,7 +343,7 @@ GitHub Actions runs both on every pull request, with PostgreSQL and the mock sig
 
 `tests/test_auth.py` runs the whole sign-in flow against the mock provider. It is skipped unless `docker compose --profile oidc up -d` is running. Its unit tests (which emails count as verified, including Entra's `xms_edov`) always run.
 
-`tests/test_pages.py` renders every learner page (Dashboard, Roadmap, Credentials, CPE & evidence, Settings) on the demo data, for a personal learner (Alex) and an organisation learner (Kim), and fails on any exception or error message. Each page is opened through `app_ui/main.py`, as a user reaches it: pages link to each other with `st.page_link`, which only works inside the app's navigation. It also checks that Settings keeps the base currency read-only for organisation members. The organisation pages (Team, Organisation, Platform) are rendered per role in `tests/test_team.py`. These tests need no database.
+`tests/test_pages.py` renders every learner page (Dashboard, Roadmap, Development, Credentials, CPE & evidence, Settings) on the demo data, for a personal learner (Alex) and an organisation learner (Kim), and fails on any exception or error message. Each page is opened through `app_ui/main.py`, as a user reaches it: pages link to each other with `st.page_link`, which only works inside the app's navigation. It also checks that Settings keeps the base currency read-only for organisation members. The organisation pages (Team, Organisation, Platform) are rendered per role in `tests/test_team.py`. These tests need no database.
 
 `tests/test_deploy.py` checks the container stack's compose file without starting it: the nine containers, read-only filesystems and users, published ports, network scopes, pgbouncer settings, and the opt-in mock provider. It is skipped when Docker isn't installed.
 
@@ -379,7 +383,7 @@ These wait on the project owner. The [ADR register](docs/ADRs/README.md#open-que
 | Path | What |
 |---|---|
 | `app_ui/main.py` | Entry point, navigation, demo-user switcher, onboarding |
-| `app_ui/pages/` | Dashboard, Roadmap (board + grid), Credentials (MS Learn import), CPE & evidence, Settings |
+| `app_ui/pages/` | Dashboard, Roadmap (board + grid), Development, Credentials (MS Learn import), CPE & evidence, Settings |
 | `app_ui/data/repository.py` | Data contract used by every page, plus `get_repo()` (mock or api) |
 | `app_ui/data/mock_repo.py`, `app_ui/data/api_repo.py` | Fixture-backed and HTTP implementations |
 | `backend/domain/` | Pure business rules: enums, CPE rule profiles (ISC2 first), FX, workspace logic shared by both modes |

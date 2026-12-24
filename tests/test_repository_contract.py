@@ -388,3 +388,92 @@ def test_next_cycle_takes_the_rollover(repo_factory):
     with pytest.raises(KeyError):
         sam.update_cycle("CISSP", start="2001-01-01", amf_paid=True)
     sam.reset()
+
+
+# ---- development items (ADR-26) ------------------------------------------------------------------
+def test_development_crud_and_links(repo):
+    before = repo.list_development()
+    assert len(before) == 10
+    a, b = repo.list_activities()[:2]
+    made = repo.upsert_development({"kind": "skill", "title": " Kubernetes ", "perspective": "year",
+                                    "target_level": 3, "activity_ids": [a["id"], b["id"]]})
+    assert (made["title"], made["current_level"], made["reviewed_on"]) == ("Kubernetes", None, TODAY.isoformat())
+    assert set(made["activity_ids"]) == {a["id"], b["id"]} and made["shared"] is False
+    assert set(made) == set(before[0])  # same record shape as the list
+    changed = repo.upsert_development({"id": made["id"], "current_level": 1})
+    assert changed["current_level"] == 1 and changed["target_level"] == 3 and len(changed["activity_ids"]) == 2
+    repo.delete_activity(b["id"])
+    assert by_title(repo.list_development(), "Kubernetes")["activity_ids"] == [a["id"]]
+    assert repo.upsert_development({"id": made["id"], "activity_ids": []})["activity_ids"] == []
+    assert "Kubernetes" in repo.export_json()
+    repo.delete_development(made["id"])
+    assert len(repo.list_development()) == 10
+    with pytest.raises(KeyError):
+        repo.delete_development(made["id"])
+    with pytest.raises(KeyError):
+        repo.upsert_development({"id": made["id"], "note": "x"})
+
+
+def test_development_achieve_and_rejections(repo):
+    item = repo.upsert_development({"kind": "practice", "title": "Release notes", "perspective": "today"})
+    with pytest.raises(ValueError):
+        repo.upsert_development({"id": item["id"], "achieved": True})
+    done = repo.upsert_development({"id": item["id"], "practice_state": "regularly", "achieved": True})
+    assert done["achieved_on"] == TODAY.isoformat()
+    assert repo.upsert_development({"id": item["id"], "achieved": False})["achieved_on"] is None
+    with pytest.raises(ValueError):  # a personal workspace has nobody to share with
+        repo.upsert_development({"id": item["id"], "shared": True})
+    starter = {"kind": "skill", "title": "Linux", "perspective": "yesterday", "starter_code": "cld-linux"}
+    repo.upsert_development(starter)
+    with pytest.raises(ValueError, match="already on your list"):
+        repo.upsert_development(starter)
+
+
+def test_development_rerate_after_a_finished_activity(repo):
+    from backend.domain.development import to_rerate
+
+    act = repo.upsert_activity({"code": "K8S", "title": "K8s course", "activity_type": "course", "status": "planned"})
+    item = repo.upsert_development({"kind": "skill", "title": "K8s", "perspective": "today",
+                                    "activity_ids": [act["id"]]})
+
+    def waiting():
+        return to_rerate(by_title(repo.list_development(), "K8s"), {a["id"]: a for a in repo.list_activities()})
+
+    assert waiting() == []
+    repo.upsert_activity({"id": act["id"], "status": "done"})
+    assert waiting() == [act["id"]]
+    repo.upsert_development({"id": item["id"], "activity_ids": [act["id"]]})  # linking says nothing about the level
+    assert waiting() == [act["id"]]
+    repo.upsert_development({"id": item["id"], "current_level": 2})
+    assert waiting() == []
+
+
+def test_development_links_only_own_activities(repo_factory):
+    foreign = repo_factory("kim").list_activities()[0]["id"]
+    alex = repo_factory("alex")
+    with pytest.raises(KeyError):
+        alex.upsert_development({"kind": "skill", "title": "X", "perspective": "today", "activity_ids": [foreign]})
+    assert all(i["title"] != "X" for i in alex.list_development())  # nothing half-saved
+
+
+def test_team_sees_only_shared_development_items(repo_factory):
+    kim, riley = repo_factory("kim"), repo_factory("riley")
+
+    def kims():
+        fresh = [m for m in type(riley)(*_args(riley)).team_development() if m["member"]["display_name"] == "Kim Novak"]
+        return [i["title"] for m in fresh for i in m["items"]]
+
+    def _args(r):
+        return (r._store, "riley", TODAY) if hasattr(r, "_store") else (r._c, "riley", TODAY)
+
+    assert len(kim.list_development()) == 3
+    assert kims() == ["Incident response: contain, investigate, recover, report"]
+    text = str(riley.team_development())
+    assert "note" not in text and "Riley for a place" not in text and "Networking for defenders" not in text
+    item = by_title(kim.list_development(), "Incident response: contain, investigate, recover, report")
+    kim.upsert_development({"id": item["id"], "shared": False})
+    assert kims() == []  # Kim is left out completely
+    with pytest.raises(PermissionError):
+        kim.team_development()
+    with pytest.raises(KeyError):
+        repo_factory("alex").team_development()

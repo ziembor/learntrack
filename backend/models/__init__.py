@@ -8,6 +8,8 @@ from backend.models.tables import (  # noqa: F401
     CpeCycle,
     CpeEntry,
     Credential,
+    DevelopmentItem,
+    DevelopmentItemActivity,
     EvidenceBlob,
     EvidenceFile,
     FxRate,

@@ -86,7 +86,8 @@ def test_colleagues_never_see_each_others_learning_data(api_client):
 
 
 def test_learners_cannot_use_team_routes_and_managers_cannot_administer(api_client):
-    for path in ("/api/v1/team/members", "/api/v1/team/skills", "/api/v1/team/budget"):
+    for path in ("/api/v1/team/members", "/api/v1/team/skills", "/api/v1/team/development",
+                 "/api/v1/team/budget"):
         assert api_client.get(path, headers=H["kim"]).status_code == 403
         assert api_client.get(path, headers=H["riley"]).status_code == 200
         assert api_client.get(path, headers=H["alex"]).status_code == 404  # personal workspace: no team

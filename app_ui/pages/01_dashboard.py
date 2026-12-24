@@ -101,7 +101,7 @@ k5.metric(f"Spent in {today.year}", compact_money(committed, base), f"+{money(pl
 # ---- Needs attention | Coming up -------------------------------------------
 left, right = st.columns([3, 2], gap="large")
 with left:
-    items = attention_items(today, activities, credentials, cycles, entries, evidence_ids)
+    items = attention_items(today, activities, credentials, cycles, entries, evidence_ids, repo.list_development())
     st.subheader("Needs attention", anchor=False)
     if not items:
         st.success("All clear. Nothing urgent right now.", icon=":material/check_circle:")
