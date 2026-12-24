@@ -35,6 +35,10 @@ def _norm(field: str, value: Any) -> Any:
     return str(value).strip() if isinstance(value, str) else value
 
 
+def _shown(value: Any) -> str:
+    return "—" if value is None else f"{value:g}" if isinstance(value, float) else str(value)
+
+
 def claim_changes(original: Record, edited: Record) -> list[str]:
     """Readable list of what an edit changes, e.g. "Credits: 2 → 3". Empty when nothing changed."""
     out = []
@@ -45,8 +49,7 @@ def claim_changes(original: Record, edited: Record) -> list[str]:
         if field == "summary":
             out.append(f"{label} {'added' if old is None else 'removed' if new is None else 'rewritten'}")
         else:
-            fmt = (lambda v: "—" if v is None else f"{v:g}" if isinstance(v, float) else str(v))
-            out.append(f"{label}: {fmt(old)} → {fmt(new)}")
+            out.append(f"{label}: {_shown(old)} → {_shown(new)}")
     return out
 
 

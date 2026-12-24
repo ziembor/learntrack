@@ -378,3 +378,38 @@ def test_api_repository_notifications_and_jobs(db, api_client):
     queued = repo.refresh_fx()
     assert queued["status"] == "queued" and repo.get_job(queued["id"])["id"] == queued["id"]
     assert repo.last_fx_sync()["id"] == queued["id"]
+
+
+def test_a_renewed_credential_alerts_again(db, api_client):
+    from sqlalchemy import select, update
+
+    from backend.jobs.handlers import expiry_alerts
+    from backend.models import Credential, Notification
+
+    job = queue.Job(id=None, kind="alerts.expiry", payload={}, tenant_id=None, user_id=None, attempts=1,
+                    max_attempts=5)
+
+    async def body(sm):
+        async with sm() as s, s.begin():
+            await s.execute(delete(Notification))
+            cred = await s.scalar(select(Credential).where(Credential.cert_id == "AZ-500").limit(1))
+            cid, expires = cred.id, cred.expires
+        try:
+            await expiry_alerts(_ctx(sm, today=lambda: expires - timedelta(days=20)), job)
+            async with sm() as s, s.begin():
+                await s.execute(update(Credential).where(Credential.id == cid)
+                                .values(expires=expires + timedelta(days=365)))
+            next_year = _ctx(sm, today=lambda: expires + timedelta(days=345))
+            await expiry_alerts(next_year, job)
+            await expiry_alerts(next_year, job)
+            async with sm() as s:
+                due = list(await s.scalars(select(Notification.due_date).where(Notification.ref_id == cid)
+                                           .order_by(Notification.due_date)))
+        finally:
+            async with sm() as s, s.begin():
+                await s.execute(update(Credential).where(Credential.id == cid).values(expires=expires))
+                await s.execute(delete(Notification))
+        return due, expires
+
+    due, expires = db(body)
+    assert due == [expires, expires + timedelta(days=365)]

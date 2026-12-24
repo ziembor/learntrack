@@ -72,3 +72,28 @@ def test_download_name_cannot_break_out_of_the_header():
     value = attachment_headers('a"\r\nX-Evil: 1\\.pdf')["Content-Disposition"]
     assert "\r" not in value and "\n" not in value and value.count('"') == 2
     assert 'filename="evidence"' in attachment_headers("\n")["Content-Disposition"]
+
+
+@pytest.mark.parametrize(("model", "body", "field"), [
+    ("ProfilePatch", {"display_name": None}, "display_name"),
+    ("ActivityIn", {"title": "X", "status": None}, "status"),
+    ("CredentialPatch", {"name": None}, "name"),
+    ("CyclePatch", {"amf_paid": None}, "amf_paid"),
+])
+def test_null_in_a_required_field_is_rejected(model, body, field):
+    from pydantic import ValidationError
+
+    from backend.api import schemas
+
+    with pytest.raises(ValidationError, match=f"{field} cannot be null"):
+        getattr(schemas, model)(**body)
+    getattr(schemas, model)()  # leaving it out is a normal partial update
+
+
+def test_null_and_nan_get_a_422(api_client):
+    h = {"X-Dev-User": "alex"}
+    r = api_client.patch("/api/v1/me", json={"display_name": None}, headers=h)
+    assert r.status_code == 422 and "cannot be null" in r.text
+    body = '{"category": "webinar", "credits": NaN, "activity_date": "2026-05-01", "credential": "CISSP"}'
+    r = api_client.post("/api/v1/cpe/validate", content=body, headers=h | {"Content-Type": "application/json"})
+    assert r.status_code == 422

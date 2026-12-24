@@ -12,6 +12,7 @@ from app_ui.components.widgets import STATE_COLORS, badge, num
 from app_ui.data.insights import PAGE_CPE, PAGE_ROADMAP
 from app_ui.data.repository import data_mode
 from app_ui.data.sidebar_view import glance, in_days
+from backend.domain.workspace import open_cycles
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 PAGE_DASHBOARD = "pages/01_dashboard.py"
@@ -48,7 +49,7 @@ def _notifications(repo: Any, today: date) -> None:
 
 
 def _at_a_glance(repo: Any, today: date) -> None:
-    cycles = repo.cycle_summary()
+    cycles = open_cycles(repo.cycle_summary())
     g = glance(today, repo.list_activities(), repo.list_credentials(), cycles, repo.list_cpe_entries(),
                {e["entry_id"] for e in repo.list_evidence()})
     st.markdown("**At a glance**")
@@ -101,7 +102,7 @@ def _prototype(repo: Any, profile: dict[str, Any], on_switch: Callable[[], None]
         st.caption(f"FX rates as of {fx['as_of']} · {fx['source']}")
         st.caption("Demo fixtures, kept in this browser session only." if mode == "mock"
                    else "Saved in PostgreSQL through the LearnTrack API.")
-        st.download_button("Export my data (.json)", repo.export_json(), file_name=f"learntrack_{repo.persona_id}.json",
+        st.download_button("Export my data (.json)", repo.export_json, file_name=f"learntrack_{repo.persona_id}.json",
                            mime="application/json", icon=":material/download:", width="stretch")
         if not auth:
             st.markdown("**Reset this demo user?** Your edits are discarded.")

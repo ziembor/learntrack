@@ -31,7 +31,7 @@ This is the first phase in which a tenant holds more than one user. **Row-level 
 3. **Tenant settings belong to the tenant.** In a corporate tenant only a Tenant Admin may change the base currency. The learner profile and the first-run wizard show it read-only.
 4. **Joining a corporate tenant happens at first sign-in only:**
    - an **invite** (`tenant_invites`: email + role) wins;
-   - otherwise a **domain mapping** (`tenant_domains`: domain + IdP issuer) makes the user a learner.
+   - otherwise a **domain mapping** (`tenant_domains`: domain + IdP issuer) makes the user a learner. *Changed by [ADR-24](ADR_24_Platform_Admin_Approves_Email_Domains.md): only once a Platform Admin has approved it.*
 
    Both require the ID token to say `email_verified: true` and, for domains, to come from the mapped issuer. A free-form email claim is not enough. Existing users are never moved automatically.
 

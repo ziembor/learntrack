@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -20,6 +20,8 @@ Record = dict[str, Any]
 PassedExams = Collection[str] | Mapping[str, date | None]  # codes, with the pass date when it is known
 
 COMMITTED_STATUSES = frozenset({s.value for s in Status} - {Status.PLANNED, Status.PREPARE, Status.ABANDON})
+DUPLICATE_CREDENTIAL = "You already have a credential with this short name."
+DUPLICATE_CYCLE = "You already track a CPE cycle for this certification with this start date."
 CREDENTIAL_DIFF_FIELDS = ("name", "credential_number", "earned", "expires", "exams")
 
 
@@ -65,6 +67,46 @@ def body_for(cycles: Iterable[Mapping[str, Any]], credential: str) -> str:
     return next((c.get("body") or "ISC2" for c in cycles if c["credential"] == credential), "ISC2")
 
 
+def check_new_cycle(rec: Mapping[str, Any], cycles: Iterable[Mapping[str, Any]]) -> None:
+    """Cycles of one certification must not overlap, so that each claim counts in one of them (ADR-23)."""
+    start, end = to_date(rec["start"]), to_date(rec["end"])
+    if end <= start:
+        raise ValueError("The cycle must end after it starts.")
+    for c in cycles:
+        if c["credential"] == rec["credential"] and start <= to_date(c["end"]) and to_date(c["start"]) <= end:
+            raise ValueError(f"These dates overlap your {c['credential']} cycle {to_date(c['start'])} to "
+                             f"{to_date(c['end'])}.")
+
+
+def in_cycle(activity_date: Any, cycle: Mapping[str, Any]) -> bool:
+    """Whether a claim on this date counts towards the cycle (see cpe_rules.entries_in_cycle)."""
+    when, start, end = to_date(activity_date), to_date(cycle.get("start")), to_date(cycle.get("end"))
+    return not (when and start and end) or start <= when <= end
+
+
+def cycle_on(cycles: Iterable[Mapping[str, Any]], credential: str, when: Any) -> Mapping[str, Any] | None:
+    """The cycle in which a claim on this date counts."""
+    return next((c for c in cycles if c["credential"] == credential and in_cycle(when, c)), None)
+
+
+def pick_cycle(cycles: Iterable[Mapping[str, Any]], credential: str, start: Any, today: date
+               ) -> Mapping[str, Any] | None:
+    """The cycle with this start date. Without one: the latest that has started, else the first to come."""
+    mine = sorted((c for c in cycles if c["credential"] == credential), key=lambda c: str(c["start"]))
+    if start:
+        return next((c for c in mine if to_date(c["start"]) == to_date(start)), None)
+    started = [c for c in mine if to_date(c["start"]) <= today]
+    return started[-1] if started else mine[0] if mine else None
+
+
+def entries_for_cycle(entries: Iterable[Mapping[str, Any]], cycles: Iterable[Mapping[str, Any]],
+                      cycle: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Claims to show with a cycle: those dated in it, and those that fall in no cycle, so none is hidden."""
+    cycles = list(cycles)
+    return [e for e in entries if e["credential"] == cycle["credential"]
+            and cycle_on(cycles, e["credential"], e["activity_date"]) in (cycle, None)]
+
+
 def validate_cpe(
     entry: Mapping[str, Any],
     cycles: Iterable[Mapping[str, Any]],
@@ -72,16 +114,23 @@ def validate_cpe(
     passed_exams: PassedExams,
 ) -> ValidationResult:
     credential = entry.get("credential", "")
-    cycle = next((c for c in cycles if c["credential"] == credential), None)
+    mine = sorted((c for c in cycles if c["credential"] == credential), key=lambda c: str(c.get("start") or ""))
+    counts_in = cycle_on(mine, credential, entry.get("activity_date"))
+    cycle = counts_in or (mine[-1] if mine else None)
     profile = profile_for(cycle.get("body") if cycle else None)
     tier = profile.tier(credential, cycle.get("membership") or "member") if cycle else None
-    return cpe_rules.validate_entry(
+    result = cpe_rules.validate_entry(
         to_entry(entry),
         profile,
         existing=[to_entry(e) for e in entries],
         passed_exams=passed_exams,
         tier=tier,
     )
+    if mine and counts_in is None:
+        dates = "; ".join(f"{to_date(c['start'])} to {to_date(c['end'])}" for c in mine)
+        result.warnings.append(f"This date is outside your {credential} cycle{'s' if len(mine) > 1 else ''} ({dates}), "
+                               "so the claim will not count.")
+    return result
 
 
 def validate_cpe_edit(
@@ -110,14 +159,36 @@ def validate_cpe_edit(
 def cycle_summary(
     cycles: Iterable[Mapping[str, Any]], entries: Iterable[Mapping[str, Any]], today: date
 ) -> list[tuple[Record, CycleProgress, Decimal]]:
+    """Progress and rollover per cycle, what needs attention first.
+
+    Each record gets a ``phase``: "current", "next" (not started) or "past" (a later cycle has started and this
+    one is complete or beyond its grace period). Rollover goes into a cycle that follows on (ADR-23).
+    """
     domain_entries = [to_entry(e) for e in entries]
+    recs = sorted(cycles, key=lambda c: str(c["start"]))
+    nothing = (Decimal(0), Decimal(0))
+    previous: dict[str, tuple[date, tuple[Decimal, Decimal]]] = {}
     out = []
-    for rec in cycles:
+    for rec in recs:
         cycle = to_cycle(rec)
         profile = profile_for(rec.get("body"))
-        progress = cpe_rules.cycle_progress(domain_entries, cycle, profile, today)
-        out.append((dict(rec), progress, cpe_rules.rollover(domain_entries, cycle, profile)))
-    return out
+        ended, carried = previous.get(cycle.credential, (date.min, nothing))
+        if ended == date.min or cycle.start > ended + timedelta(days=profile.grace_days + 1):
+            carried = nothing  # the first cycle, or one after a gap in which the certification lapsed
+        progress = cpe_rules.cycle_progress(domain_entries, cycle, profile, today, carried)
+        rolls = cpe_rules.rollover_by_group(domain_entries, cycle, profile, carried)
+        previous[cycle.credential] = (cycle.end, rolls)
+        followed = any(c["credential"] == rec["credential"] and cycle.start < to_date(c["start"]) <= today for c in recs)
+        phase = ("next" if cycle.start > today
+                 else "past" if followed and progress.state in ("complete", "lapsed") else "current")
+        out.append((dict(rec) | {"phase": phase}, progress, sum(rolls, Decimal(0))))
+    return sorted(out, key=lambda row: ("current", "next", "past").index(row[0]["phase"]))
+
+
+def open_cycles(summary: list[tuple[Record, CycleProgress, Any]]) -> list[tuple[Record, CycleProgress, Any]]:
+    """The cycles to act on now: the current ones, or the ones to come when none has started."""
+    return ([row for row in summary if row[0]["phase"] == "current"]
+            or [row for row in summary if row[0]["phase"] == "next"])
 
 
 def progress_to_dict(p: CycleProgress) -> Record:

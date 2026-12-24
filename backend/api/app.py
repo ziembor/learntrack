@@ -5,7 +5,7 @@ Sign-in: OIDC sessions (ADR-16) via the X-Session-Id header, or the dev X-Dev-Us
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Any
 
 import httpx
@@ -229,8 +229,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await store.add_cycle(body.model_dump(mode="json"))
 
     @app.patch(f"{API}/cycles/{{credential}}")
-    async def patch_cycle(credential: str, body: CyclePatch, store: Store) -> dict[str, Any]:
-        return await store.update_cycle(credential, body.model_dump(exclude_unset=True))
+    async def patch_cycle(credential: str, body: CyclePatch, store: Store,
+                          start: date | None = Query(None)) -> dict[str, Any]:
+        """`start` picks one of several cycles; without it, the latest that has started."""
+        return await store.update_cycle(credential, body.model_dump(exclude_unset=True), start)
 
     @app.get(f"{API}/cpe/entries")
     async def cpe_entries(store: Store) -> list[dict[str, Any]]:

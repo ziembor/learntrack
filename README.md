@@ -301,7 +301,7 @@ A workspace is either **personal** (one learner, who administers it) or an **org
 
 **Who joins an organisation.** It happens only at someone's first OIDC sign-in, and only when the provider says the email is verified: `email_verified: true`, or, from Microsoft Entra ID, which never sends that claim, `xms_edov: true` (set up in [docs/ENTRA.md](docs/ENTRA.md), step 4). The same verified email is what makes `LEARNTRACK_PLATFORM_ADMINS` apply.
 - an invite for that email joins them with the invited role;
-- otherwise, an email domain the organisation mapped to that sign-in provider joins them as a Learner;
+- otherwise, an email domain the organisation mapped to that sign-in provider joins them as a Learner, once a Platform Admin has approved it (ADR-24);
 - everyone else gets a personal workspace.
 
 **Demo organisation.** *Kestrel Labs* (EUR) has four demo users: Morgan (Tenant Admin), Riley (Manager / Auditor), and Kim and Lee (Learners). It has two cost centers, SEC and CLOUD, and `kestrel.example` is mapped to the local mock provider. To try the domain join, sign in at the mock provider with claims like `{"email": "pat@kestrel.example", "email_verified": true}`. The `learntrack-ui` and `learntrack-api` launch configurations make `alex` a Platform Admin.
@@ -326,7 +326,10 @@ On the roadmap a learner picks from the platform list, their organisation's list
 
 ```powershell
 uv run pytest
+uv run ruff check .
 ```
+
+GitHub Actions runs both on every pull request, with PostgreSQL and the mock sign-in provider (`.github/workflows/ci.yml`, ADR-25). There, a missing service fails the run instead of skipping its tests.
 
 `tests/test_repository_contract.py` runs the same checks against the mock and against the real API on the `learntrack_test` database. The API half is skipped when PostgreSQL isn't running. Point `LEARNTRACK_TEST_DATABASE_URL` elsewhere if needed.
 

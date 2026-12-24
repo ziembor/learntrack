@@ -93,3 +93,21 @@ def test_onboarding_methods_and_reset():
         repo.update_cycle("NOPE", amf_paid=True)
     repo.reset()
     assert MockRepository(store, "sam", TODAY).get_profile()["onboarded"] is False
+
+
+def test_a_gap_between_cycles_carries_nothing(repo):
+    from backend.domain.workspace import cycle_summary, open_cycles
+
+    def cyc(start, end):
+        return {"credential": "CISSP", "body": "ISC2", "membership": "member", "start": start, "end": end}
+
+    claims = [{"id": str(n), "title": str(n), "category": "course", "group": "A", "credits": 40, "credential": "CISSP",
+               "activity_date": d} for n, d in enumerate(["2020-01-01", "2021-01-01", "2022-01-01", "2022-12-01"])]
+    first = cyc("2020-01-01", "2022-12-31")
+    follows = cycle_summary([first, cyc("2023-01-01", "2025-12-31")], claims, date(2024, 1, 1))
+    assert [float(p.carried_in) for r, p, _ in follows if r["phase"] == "current"] == [40]
+    lapsed = cycle_summary([first, cyc("2024-01-01", "2026-12-31")], claims, date(2024, 2, 1))
+    assert [float(p.carried_in) for _, p, _ in lapsed] == [0, 0]
+    # An incomplete cycle in its grace period still needs work, even when the next one has started.
+    grace = cycle_summary([first, cyc("2023-01-01", "2025-12-31")], claims[:1], date(2023, 2, 1))
+    assert [r["start"] for r, _, _ in open_cycles(grace)] == ["2020-01-01", "2023-01-01"]

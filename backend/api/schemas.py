@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import ClassVar, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.domain.mslearn_transcript import MAX_CHARS
 
@@ -18,14 +18,25 @@ LevelT = Literal["Foundational", "Intermediate", "Advanced"]
 AreaT = Literal["Strategy", "Compliance", "Operations", "AI", "Security"]
 CurrencyT = Literal["PLN", "EUR", "USD"]
 FundingT = Literal["employer-budget", "subscription", "personal", "trainer-discount"]
+MAX_INT = 2**31 - 1  # PostgreSQL INTEGER
 BodyT = Literal["ISC2", "ISACA", "PMI"]  # keep in step with cpe_rules.PROFILES
 
 
 class _In(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+    # Optional in a partial update, so typed `| None`, but the column is NOT NULL: leaving out is fine, null is not.
+    not_null: ClassVar[tuple[str, ...]] = ()
+
+    @model_validator(mode="after")
+    def _reject_null(self) -> Self:
+        empty = [f for f in self.not_null if f in self.model_fields_set and getattr(self, f) is None]
+        if empty:
+            raise ValueError(f"{', '.join(empty)} cannot be null")
+        return self
 
 
 class ProfilePatch(_In):
+    not_null = ("display_name", "headline", "base_currency", "bodies", "onboarded")
     display_name: str | None = Field(None, max_length=200)
     headline: str | None = Field(None, max_length=200)
     base_currency: CurrencyT | None = None
@@ -36,6 +47,7 @@ class ProfilePatch(_In):
 class ActivityIn(_In):
     """Create (no id) or partial update (id set: only sent fields change)."""
 
+    not_null = ("code", "title", "activity_type", "status", "priority")
     id: str | None = None
     code: str | None = Field(None, max_length=64)
     title: str | None = Field(None, min_length=1, max_length=500)
@@ -45,9 +57,9 @@ class ActivityIn(_In):
     knowledge_area: AreaT | None = None
     status: StatusT | None = None
     priority: int | None = Field(None, ge=0, le=5)
-    duration_minutes: int | None = Field(None, ge=0)
-    actual_minutes: int | None = Field(None, ge=0)  # real effort logged by the learner
-    cost_amount: float | None = Field(None, ge=0)
+    duration_minutes: int | None = Field(None, ge=0, le=MAX_INT)
+    actual_minutes: int | None = Field(None, ge=0, le=MAX_INT)  # real effort logged by the learner
+    cost_amount: float | None = Field(None, ge=0, lt=1e10)
     cost_currency: CurrencyT | None = None
     funding_source: FundingT | None = None
     provider_id: str | None = Field(None, max_length=64)  # learning source; null clears it
@@ -76,19 +88,20 @@ class CredentialIn(_In):
     name: str
     issuer: str = Field(max_length=64)
     kind: Literal["certification", "applied-skill"] = "certification"
-    credential_number: str = ""
+    credential_number: str = Field("", max_length=128)
     earned: date | None = None
     expires: date | None = None
-    source: str = "manual"
+    source: str = Field("manual", max_length=32)
     badge_url: str = ""
 
 
 class CredentialPatch(_In):
+    not_null = ("cert_id", "name", "issuer", "kind", "credential_number", "badge_url")
     cert_id: str | None = Field(None, max_length=64)
     name: str | None = None
     issuer: str | None = Field(None, max_length=64)
     kind: Literal["certification", "applied-skill"] | None = None
-    credential_number: str | None = None
+    credential_number: str | None = Field(None, max_length=128)
     earned: date | None = None
     expires: date | None = None
     badge_url: str | None = None
@@ -104,13 +117,14 @@ class CycleIn(_In):
     membership: Literal["member", "associate"]
     start: date
     end: date
-    amf_amount: float = Field(0, ge=0)
+    amf_amount: float = Field(0, ge=0, lt=1e8)
     amf_currency: CurrencyT = "USD"
     amf_due: date | None = None
     amf_paid: bool = False
 
 
 class CyclePatch(_In):
+    not_null = ("amf_paid",)
     amf_paid: bool | None = None
     amf_due: date | None = None
 
@@ -121,8 +135,8 @@ class CpeEntryIn(_In):
     group: Literal["A", "B"] = "A"
     credits: float
     activity_date: date
-    credential: str
-    exam_code: str | None = None
+    credential: str = Field(max_length=64)
+    exam_code: str | None = Field(None, max_length=64)
     summary: str = Field("", max_length=5000)
     activity_id: str | None = None
 

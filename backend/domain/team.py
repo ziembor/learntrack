@@ -117,3 +117,13 @@ def _budget_row(cc_id: Any, code: str, name: str, budget: Decimal, used: Decimal
             "remaining": float(round(budget - used, 2)), "pct": round(pct, 4), "state": state,
             "members": people, "currency": base}
 
+
+DOMAIN_TAKEN = "This domain is already mapped for that sign-in provider."
+
+
+def member_cycles(cycles: list[dict]) -> dict:
+    """What a member record says about CPE cycles: the certifications, and each cycle, newest first."""
+    periods = sorted(({k: c[k] for k in ("credential", "start", "end")} for c in cycles),
+                     key=lambda c: str(c["start"]), reverse=True)
+    return {"cycles": sorted({c["credential"] for c in cycles}),
+            "cycle_periods": sorted(periods, key=lambda c: c["credential"])}

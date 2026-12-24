@@ -10,7 +10,7 @@ import argparse
 import asyncio
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,7 +77,8 @@ async def get_or_create_corporate_tenant(session: AsyncSession, slug: str) -> Te
         session.add(CostCenter(tenant_id=tenant.id, code=cc["code"], name=cc["name"],
                                annual_budget=Decimal(str(cc["annual_budget"])), currency=cc["currency"]))
     for d in data["domains"]:
-        session.add(TenantDomain(tenant_id=tenant.id, domain=d["domain"], issuer=issuer or d["issuer"]))
+        session.add(TenantDomain(tenant_id=tenant.id, domain=d["domain"], issuer=issuer or d["issuer"],
+                                 approved_at=func.now()))
     await session.flush()
     await ensure_tenant_providers(session, tenant, data.get("providers", []))
     return tenant

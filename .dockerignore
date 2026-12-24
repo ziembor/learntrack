@@ -4,7 +4,7 @@
 .claude
 .venv
 .pytest_cache
-.streamlit
+.streamlit/secrets.toml
 **/__pycache__
 **/*.pyc
 .env

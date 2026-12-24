@@ -116,3 +116,11 @@ def test_ui_explains_when_no_sign_in_is_configured(monkeypatch):
     at.run()
     assert not at.exception, at.exception
     assert any("Sign-in isn't configured" in e.value for e in at.error)
+
+
+def test_upload_limit_reaches_the_image():
+    """Without this file Streamlit accepts far larger uploads than the API, and rejects them only afterwards."""
+    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+    assert ".streamlit" not in ignored and ".streamlit/secrets.toml" in ignored
+    assert "COPY .streamlit/config.toml ./.streamlit/config.toml" in (ROOT / "deploy/app.Dockerfile").read_text(
+        encoding="utf-8")

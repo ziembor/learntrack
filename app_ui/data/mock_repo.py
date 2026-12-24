@@ -142,14 +142,20 @@ class MockRepository(MockTeamMixin):
 
     def add_credential(self, credential: Record) -> Record:
         rec = dict(credential)
+        self._check_cert_id(rec["cert_id"])
         rec["id"] = rec.get("id") or _new_id("c")
         rec.setdefault("exams", [])
         self._s["credentials"].append(rec)
         return rec
 
+    def _check_cert_id(self, cert_id: str, but: str | None = None) -> None:
+        if any(c["cert_id"] == cert_id and c["id"] != but for c in self._s["credentials"]):
+            raise ValueError(ws.DUPLICATE_CREDENTIAL)
+
     def update_credential(self, credential_id: str, **fields: Any) -> Record:
         for c in self._s["credentials"]:
             if c["id"] == credential_id:
+                self._check_cert_id(fields.get("cert_id", c["cert_id"]), but=credential_id)
                 c.update({k: v for k, v in fields.items() if k != "id"})
                 return c
         raise KeyError(credential_id)
@@ -186,19 +192,20 @@ class MockRepository(MockTeamMixin):
 
     # ---- CPE + evidence -----------------------------------------------------
     def list_cycles(self) -> list[Record]:
-        return self._s["cycles"]
+        return sorted(self._s["cycles"], key=lambda c: c["start"])
 
     def add_cycle(self, cycle: Record) -> Record:
         cycle = dict(cycle)
+        ws.check_new_cycle(cycle, self._s["cycles"])
         self._s["cycles"].append(cycle)
         return cycle
 
-    def update_cycle(self, credential: str, **fields: Any) -> Record:
-        for c in self._s["cycles"]:
-            if c["credential"] == credential:
-                c.update(fields)
-                return c
-        raise KeyError(credential)
+    def update_cycle(self, credential: str, start: str | None = None, **fields: Any) -> Record:
+        cycle = ws.pick_cycle(self._s["cycles"], credential, start, self.today)
+        if cycle is None:
+            raise KeyError(credential)
+        cycle.update(fields)
+        return cycle
 
     def list_cpe_entries(self) -> list[Record]:
         return self._s["cpe_entries"]
@@ -312,7 +319,7 @@ class MockRepository(MockTeamMixin):
             n = expiry_notification(c, self.today)
             if n is None:
                 continue
-            nid = f"n-{c['id']}-{n['threshold']}"
+            nid = f"n-{c['id']}-{n['threshold']}-{n['due_date']}"
             if unread_only and nid in read:
                 continue
             out.append(n | {"id": nid, "created_at": self.today.isoformat(), "read": nid in read})

@@ -5,12 +5,14 @@ import pytest
 
 from backend.domain.cpe_rules import (
     ISC2_PROFILE as P,
+    PMI_PROFILE,
     CpeEntry,
     Cycle,
     add_months,
     cycle_progress,
     retention_until,
     rollover,
+    rollover_by_group,
     round_increment,
     validate_entry,
 )
@@ -132,3 +134,22 @@ def test_rollover_limited_to_last_six_months():
 def test_dates():
     assert add_months(date(2026, 8, 31), -6) == date(2026, 2, 28)
     assert retention_until(CYCLE, P) == date(2028, 12, 31)
+
+
+def test_rollover_of_a_cycle_that_received_some():
+    late = entry(credits=D("30"), activity_date=date(2027, 12, 1))
+    early = entry(title="B", credits=D("70"), activity_date=date(2025, 2, 1))
+    assert rollover([late, early], CYCLE, P) == 0  # 100 of 120
+    # 25 carried in meets the requirement; only what was earned late here moves on, and only the excess.
+    assert rollover_by_group([late, early], CYCLE, P, (D("25"), D("0"))) == (D("5"), D("0"))
+    assert rollover_by_group([early], CYCLE, P, (D("80"), D("0"))) == (D("0"), D("0"))
+
+
+def test_pmi_rollover_keeps_its_group():
+    pmp = Cycle(credential="PMP", membership="member", start=date(2025, 1, 1), end=date(2027, 12, 31))
+    mine = [entry(credential="PMP", title="A", group="A", credits=D("55"), activity_date=date(2025, 3, 1)),
+            entry(credential="PMP", title="A2", group="A", credits=D("5"), activity_date=date(2027, 6, 1)),
+            entry(credential="PMP", title="B", group="B", credits=D("10"), activity_date=date(2027, 6, 1))]
+    a, b = rollover_by_group(mine, pmp, PMI_PROFILE)
+    assert (a, b) == (D("5"), D("5"))  # 10 above the 60 required: late group A first, the rest stays group B
+    assert cycle_progress([], pmp, PMI_PROFILE, date(2025, 6, 1), (a, b)).group_b == D("5")

@@ -316,3 +316,75 @@ def test_tenant_admin_manages_members_and_logs_it(repo_factory):
         repo_factory("kim").update_profile(base_currency="USD")
     with pytest.raises(PermissionError):
         morgan.list_tenants()  # not a Platform Admin
+
+
+def test_duplicates_and_wrong_dates_are_explained(repo_factory):
+    from datetime import date
+
+    from app_ui.data.settings_view import new_cycle
+
+    sam = repo_factory("sam")
+    cred = {"cert_id": "CC", "name": "CC", "issuer": "ISC2", "kind": "certification", "source": "manual"}
+    first = sam.add_credential(cred)
+    with pytest.raises(ValueError, match="already have a credential"):
+        sam.add_credential(cred)
+    other = sam.add_credential(cred | {"cert_id": "CISM"})
+    with pytest.raises(ValueError, match="already have a credential"):
+        sam.update_credential(other["id"], cert_id="CC")
+    assert sam.update_credential(first["id"], cert_id="CC", name="Renamed")["name"] == "Renamed"
+    assert [c["cert_id"] for c in sam.list_credentials()] == ["CC", "CISM"]  # nothing half-saved
+
+    cycle = new_cycle("ISACA", "CISA", "member", date(2026, 1, 1))[0]
+    sam.add_cycle(cycle)
+    with pytest.raises(ValueError, match="overlap your CISA cycle 2026-01-01 to 2028-12-31"):
+        sam.add_cycle(cycle)
+    with pytest.raises(ValueError, match="must end after"):
+        sam.add_cycle(cycle | {"credential": "CISM", "end": cycle["start"]})
+
+    # ISACA has no per-activity limit, so more than 40 credits can be saved.
+    claim = {"title": "Long course", "category": "course", "group": "A", "credits": 60,
+             "activity_date": "2026-05-01", "credential": "CISA"}
+    assert sam.add_cpe_entry(claim)["credits"] == 60
+    assert not sam.validate_cpe(claim | {"title": "Huge", "credits": 5000}).ok
+    sam.reset()
+
+
+def test_claim_outside_the_cycle_warns(repo):
+    start = next(c["start"] for c in repo.list_cycles() if c["credential"] == "CISSP")
+    claim = {"title": "Old webinar", "category": "webinar", "group": "A", "credits": 1, "activity_date": "2020-01-01",
+             "credential": "CISSP"}
+    early = repo.validate_cpe(claim)
+    assert early.ok and any("outside your CISSP cycle" in w for w in early.warnings)
+    assert repo.validate_cpe(claim | {"activity_date": start}).warnings == []
+
+
+def test_next_cycle_takes_the_rollover(repo_factory):
+    from datetime import date
+
+    from app_ui.data.settings_view import new_cycle
+
+    sam = repo_factory("sam")
+    old = new_cycle("ISC2", "CISSP", "member", date(2023, 7, 1))[0]
+    following = new_cycle("ISC2", "CISSP", "member", date(2026, 7, 1))[0]
+    sam.add_cycle(following)
+    sam.add_cycle(old)
+    assert [c["start"] for c in sam.list_cycles()] == ["2023-07-01", "2026-07-01"]
+    base = {"category": "course", "group": "A", "credentials": None, "credential": "CISSP"}
+    for n, (day, credits) in enumerate([("2023-08-01", 40), ("2024-08-01", 40), ("2025-08-01", 30), ("2026-05-01", 25),
+                                        ("2026-08-01", 5)]):
+        sam.add_cpe_entry(base | {"title": f"Course {n}", "activity_date": day, "credits": credits})
+    (now, progress, _), (past, before, roll) = sam.cycle_summary()
+    assert (now["start"], now["phase"], past["phase"]) == ("2026-07-01", "current", "past")
+    assert before.state == "complete" and before.counted_total == 135 and roll == 15  # 135 - 120, earned in May
+    assert progress.carried_in == 15 and progress.group_a == 20
+    # A claim in either cycle is fine; one before both is not counted.
+    early = base | {"title": "Early", "credits": 1, "activity_date": "2020-01-01"}
+    assert any("outside your CISSP cycles" in w for w in sam.validate_cpe(early).warnings)
+    assert sam.validate_cpe(early | {"activity_date": "2024-01-01"}).warnings == []
+    # The fee of one cycle does not touch the other. Without a start date it is the latest one.
+    sam.update_cycle("CISSP", start="2023-07-01", amf_paid=True)
+    assert [c["amf_paid"] for c in sam.list_cycles()] == [True, False]
+    assert sam.update_cycle("CISSP", amf_paid=True)["start"] == "2026-07-01"
+    with pytest.raises(KeyError):
+        sam.update_cycle("CISSP", start="2001-01-01", amf_paid=True)
+    sam.reset()

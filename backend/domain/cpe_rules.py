@@ -249,6 +249,9 @@ class CycleProgress:
         return float(min(self.counted_total / self.required_total, Decimal(1)))
 
 
+MAX_CREDITS = Decimal("999.99")  # what cpe_entries.credits can hold
+
+
 def round_increment(credits: Decimal | float | str, increment: Decimal) -> Decimal:
     """Round *down* to the profile's increment (never over-claim)."""
     value = _d(credits)
@@ -297,6 +300,8 @@ def validate_entry(
         result.errors.append("Credits must be greater than zero.")
     elif credits == 0:
         result.errors.append(f"Credits below the minimum increment of {profile.increment}.")
+    elif credits > MAX_CREDITS:
+        result.errors.append(f"A claim can have at most {MAX_CREDITS} {profile.unit}.")
     elif credits != raw:
         result.warnings.append(f"Rounded down to {profile.increment} increments: {raw} → {credits}.")
 
@@ -367,12 +372,13 @@ def cycle_progress(
     cycle: Cycle,
     profile: RuleProfile,
     today: date,
-    carried_in: Decimal = Decimal(0),
+    carried_in: tuple[Decimal, Decimal] = (Decimal(0), Decimal(0)),
 ) -> CycleProgress:
+    """``carried_in``: group A and B credits rolled over from the previous cycle."""
     mine = entries_in_cycle(entries, cycle)
     tier = profile.tier(cycle.credential, cycle.membership)
-    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0)) + carried_in
-    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0))
+    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0)) + carried_in[0]
+    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0)) + carried_in[1]
     req_total = profile.required_total[tier]
     req_a = profile.required_group_a[tier]
     counted = _counted(group_a, group_b, req_total, req_a)
@@ -410,7 +416,7 @@ def cycle_progress(
         counted_total=counted,
         group_a=group_a,
         group_b=group_b,
-        carried_in=carried_in,
+        carried_in=sum(carried_in, Decimal(0)),
         required_total=req_total,
         required_group_a=req_a,
         remaining_total=max(req_total - counted, Decimal(0)),
@@ -426,28 +432,41 @@ def cycle_progress(
 
 
 def rollover(entries: Iterable[CpeEntry], cycle: Cycle, profile: RuleProfile) -> Decimal:
-    """Credits that carry into the next cycle.
+    """Credits that carry into the next cycle, both groups together (see ``rollover_by_group``)."""
+    return sum(rollover_by_group(entries, cycle, profile), Decimal(0))
+
+
+def rollover_by_group(
+    entries: Iterable[CpeEntry],
+    cycle: Cycle,
+    profile: RuleProfile,
+    carried_in: tuple[Decimal, Decimal] = (Decimal(0), Decimal(0)),
+) -> tuple[Decimal, Decimal]:
+    """Group A and B credits that carry into the next cycle; group A goes first.
 
     Only the excess over the cycle requirement counts, only up to the credits (in the
     profile's rollover groups) earned in the last ``rollover_window_months`` of the
-    cycle, and never more than the tier's rollover cap.
+    cycle, and never more than the tier's rollover cap. Credits carried in help to meet
+    this cycle's requirement but are never carried a second time.
     """
+    nothing = (Decimal(0), Decimal(0))
     if profile.rollover_window_months <= 0:
-        return Decimal(0)
+        return nothing
     mine = entries_in_cycle(entries, cycle)
     tier = profile.tier(cycle.credential, cycle.membership)
     window_start = add_months(cycle.end, -profile.rollover_window_months)
-    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0))
-    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0))
+    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0)) + carried_in[0]
+    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0)) + carried_in[1]
     req_total = profile.required_total[tier]
     req_a = profile.required_group_a[tier]
     excess = _counted(group_a, group_b, req_total, req_a) - req_total
     if excess <= 0:
-        return Decimal(0)
-    late = sum((_d(e.credits) for e in mine
-                if e.group in profile.rollover_groups and e.activity_date > window_start), Decimal(0))
-    cap = profile.rollover_cap.get(tier)
-    return min(excess, late, cap) if cap is not None else min(excess, late)
+        return nothing
+    late = {g: sum((_d(e.credits) for e in mine if e.group == g and g in profile.rollover_groups
+                    and e.activity_date > window_start), Decimal(0)) for g in ("A", "B")}
+    total = min(excess, late["A"] + late["B"], profile.rollover_cap.get(tier, excess))
+    from_a = min(total, late["A"])
+    return from_a, total - from_a
 
 
 def retention_until(cycle: Cycle, profile: RuleProfile) -> date:

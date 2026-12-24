@@ -87,10 +87,75 @@ def import_dialog() -> None:
         st.rerun()
 
 
+def _credential_form(existing: dict | None) -> None:
+    c = existing or {}
+    with st.form(f"cred_{c.get('id', 'new')}", border=False):
+        c1, c2 = st.columns([1, 2])
+        cert_id = c1.text_input("Short name / code *", value=c.get("cert_id", ""), placeholder="e.g. CISSP, AZ-500",
+                                max_chars=64)
+        name = c2.text_input("Full name *", value=c.get("name", ""),
+                             placeholder="e.g. Certified Information Systems Security Professional")
+        c1, c2, c3 = st.columns(3)
+        issuer_opts = ISSUERS if c.get("issuer") in ISSUERS or not c else [*ISSUERS, c["issuer"]]
+        issuer = c1.selectbox("Issuer", issuer_opts, index=issuer_opts.index(c.get("issuer", "ISC2")))
+        kinds = ["certification", "applied-skill"]
+        kind = c2.selectbox("Kind", kinds, index=kinds.index(c.get("kind", "certification")))
+        number = c3.text_input("Credential number", value=c.get("credential_number") or "", max_chars=128)
+        c1, c2 = st.columns(2)
+        earned = c1.date_input("Earned", value=_d(c.get("earned")), format="YYYY-MM-DD")
+        expires = c2.date_input("Expires", value=_d(c.get("expires")), format="YYYY-MM-DD",
+                                help="Leave empty if it does not expire.")
+        badge_url = st.text_input("Badge or verification link", value=c.get("badge_url") or "",
+                                  placeholder="https://www.credly.com/badges/…")
+        saved = st.form_submit_button("Save changes" if existing else "Add credential", type="primary")
+    if saved:
+        if not cert_id.strip() or not name.strip():
+            st.error("Short name and full name are required.")
+            return
+        if earned and expires and expires <= earned:
+            st.error("The expiry date must be after the date earned.")
+            return
+        if badge_url.strip() and not badge_url.strip().startswith(("https://", "http://")):
+            st.error("The badge link must start with https://")
+            return
+        fields = {"cert_id": cert_id.strip(), "name": name.strip(), "issuer": issuer, "kind": kind,
+                  "credential_number": number.strip(), "earned": earned.isoformat() if earned else None,
+                  "expires": expires.isoformat() if expires else None, "badge_url": badge_url.strip()}
+        try:
+            if existing:
+                repo.update_credential(existing["id"], **fields)
+            else:
+                repo.add_credential(fields | {"source": "manual"})
+        except ValueError as exc:  # e.g. the short name is already used
+            st.error(str(exc))
+            return
+        st.toast(f"{'Saved' if existing else 'Added'} {cert_id.strip()}", icon="✅")
+        st.rerun()
+    if existing:
+        with st.expander("Remove this credential"):
+            st.caption("Removes it from your list. Roadmap items and CPE claims are kept."
+                       + (" It will come back on the next MS Learn import." if c.get("source") == "mslearn" else ""))
+            if st.button("Remove", icon=":material/delete:", key=f"cdel_{existing['id']}"):
+                repo.delete_credential(existing["id"])
+                st.toast(f"Removed {existing['cert_id']}", icon="🗑️")
+                st.rerun()
+
+
+@st.dialog("Add credential", width="large")
+def add_dialog() -> None:
+    _credential_form(None)
+
+
+@st.dialog("Edit credential", width="large")
+def edit_dialog(c: dict) -> None:
+    _credential_form(c)
+
+
 # ---- data ---------------------------------------------------------------------
 creds = repo.list_credentials()
 activities = repo.list_activities()
-cycles = {rec["credential"]: (rec, prog) for rec, prog, _ in repo.cycle_summary()}
+# The summary puts the current cycle first; reversed, it is the one that stays.
+cycles = {rec["credential"]: (rec, prog) for rec, prog, _ in reversed(repo.cycle_summary())}
 states = {c["id"]: credential_state(c, today) for c in creds}
 renewals = {c["id"]: planned_renewal(c, activities) for c in creds}
 

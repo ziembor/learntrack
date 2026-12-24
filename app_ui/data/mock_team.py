@@ -18,6 +18,7 @@ from backend import fixtures
 from backend.domain import team
 from backend.domain.enums import Currency
 from backend.domain.providers import PLATFORM_PROVIDERS, remove_in_list, upsert_in_list
+from backend.domain.workspace import entries_for_cycle, pick_cycle
 
 Record = dict[str, Any]
 TENANTS_KEY = "__tenants__"
@@ -58,7 +59,7 @@ def _tenant_state(store: dict, slug: str) -> Record:
             members[pid] = {"role": p.get("role", "learner"), "cost_center_id": by_code.get(p.get("cost_center"))}
         tenants[slug] = {
             "name": data["name"], "base_currency": data["base_currency"], "cost_centers": ccs,
-            "domains": [{"id": f"d{n}", "domain": d["domain"], "issuer": d["issuer"]}
+            "domains": [{"id": f"d{n}", "domain": d["domain"], "issuer": d["issuer"], "approved": True}
                         for n, d in enumerate(data.get("domains", []))],
             "invites": [], "audit": [], "members": members,
             "providers": [{"id": f"lp-o-{p['code']}", "scope": "tenant", "code": p["code"], "name": p["name"],
@@ -124,7 +125,7 @@ class MockTeamMixin:
         cc = next((c for c in org["cost_centers"] if c["id"] == m["cost_center_id"]), None)
         return {"id": pid, "display_name": p.get("display_name") or pid, "email": p.get("email") or "",
                 "role": m["role"], "cost_center_id": cc["id"] if cc else None, "cost_center": cc["code"] if cc else None,
-                "cycles": sorted(c["credential"] for c in self._colleague(pid)["cycles"]),
+                **team.member_cycles(self._colleague(pid)["cycles"]),
                 "onboarded": bool(p.get("onboarded"))}
 
     def _member_id(self, org: Record, member_id: str) -> str:
@@ -154,19 +155,19 @@ class MockTeamMixin:
         return team.budget_summary(org["cost_centers"], self._member_data(org), org["base_currency"],
                                    fixtures.fx_rates()["rates"], year or self.today.year)
 
-    def member_audit_bundle(self, member_id: str, credential: str) -> Record:
+    def member_audit_bundle(self, member_id: str, credential: str, start: str | None = None) -> Record:
         org = self._need("manager")
         pid = self._member_id(org, member_id)
         ws = self._colleague(pid)
-        cycles = [c for c in ws["cycles"] if c["credential"] == credential]
-        if not cycles:
+        cycle = pick_cycle(ws["cycles"], credential, start, self.today)
+        if cycle is None:
             raise KeyError(credential)
-        entries = [e for e in ws["cpe_entries"] if e["credential"] == credential]
+        entries = entries_for_cycle(ws["cpe_entries"], ws["cycles"], cycle)
         ids = {e["id"] for e in entries}
         evidence = [f for f in ws["evidence"] if f["entry_id"] in ids]
         self._audit(org, "audit.export", "member", pid,
-                    after={"credential": credential, "claims": len(entries), "files": len(evidence)})
-        return {"member": self._member_record(org, pid), "cycle": cycles[0], "entries": entries, "evidence": evidence}
+                    after={"credential": credential, "cycle_start": cycle["start"], "claims": len(entries), "files": len(evidence)})
+        return {"member": self._member_record(org, pid), "cycle": cycle, "entries": entries, "evidence": evidence}
 
     def member_evidence_payload(self, member_id: str, evidence_id: str) -> bytes | None:
         org = self._need("manager")
@@ -273,11 +274,12 @@ class MockTeamMixin:
         if "." not in domain or " " in domain or not issuer.startswith(("https://", "http://")):
             raise ValueError("Enter a domain like example.com and the sign-in provider's issuer URL.")
         everyone = [d for t in self._store.get(TENANTS_KEY, {}).values() for d in t["domains"]]
-        if any(d["domain"] == domain and d["issuer"] == issuer for d in everyone):
-            raise ValueError("This domain is already mapped for that sign-in provider.")
-        d = {"id": f"d-{uuid.uuid4().hex[:8]}", "domain": domain, "issuer": issuer}
+        if any(d["domain"] == domain and d["issuer"] == issuer and (d["approved"] or d in org["domains"])
+               for d in everyone):
+            raise ValueError(team.DOMAIN_TAKEN)
+        d = {"id": f"d-{uuid.uuid4().hex[:8]}", "domain": domain, "issuer": issuer, "approved": False}
         org["domains"].append(d)
-        self._audit(org, "domain.add", "domain", d["id"], after={"domain": domain, "issuer": issuer})
+        self._audit(org, "domain.add", "domain", d["id"], after={"domain": domain, "issuer": issuer, "approved": False})
         return d
 
     def delete_domain(self, domain_id: str) -> None:
@@ -329,6 +331,37 @@ class MockTeamMixin:
         if self.persona_id not in mock_platform_admins():
             raise PermissionError("This needs the Platform Admin role.")
         return self._store.setdefault(PLATFORM_KEY, {"tenants": []})
+
+    def _domain_claims(self) -> list[tuple[Record, Record]]:
+        self._need_platform()
+        orgs = [_tenant_state(self._store, slug) for slug in fixtures.tenant_slugs()]
+        return [(org, d) for org in orgs for d in org["domains"]]
+
+    def _domain_claim(self, domain_id: str) -> tuple[Record, Record]:
+        found = next(((org, d) for org, d in self._domain_claims() if d["id"] == domain_id), None)
+        if found is None:
+            raise KeyError(domain_id)
+        return found
+
+    def list_domain_claims(self) -> list[Record]:
+        return sorted((d | {"tenant": org["name"]} for org, d in self._domain_claims()),
+                      key=lambda d: (d["approved"], d["domain"], d["tenant"]))
+
+    def approve_domain(self, domain_id: str) -> None:
+        org, d = self._domain_claim(domain_id)
+        if d["approved"]:
+            return
+        if any(o is not d and o["approved"] and (o["domain"], o["issuer"]) == (d["domain"], d["issuer"])
+               for _org, o in self._domain_claims()):
+            raise ValueError(team.DOMAIN_TAKEN)
+        d["approved"] = True
+        self._audit(org, "domain.approve", "domain", domain_id, after={"domain": d["domain"], "issuer": d["issuer"]})
+
+    def reject_domain(self, domain_id: str) -> None:
+        org, d = self._domain_claim(domain_id)
+        org["domains"].remove(d)
+        self._audit(org, "domain.reject", "domain", domain_id,
+                    before={"domain": d["domain"], "issuer": d["issuer"], "approved": d["approved"]})
 
     def list_platform_providers(self) -> list[Record]:
         self._need_platform()
