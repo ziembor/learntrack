@@ -37,6 +37,16 @@ def test_transcript_import_preview_and_apply(repo):
     assert "SC-200" in repo._s["passed_exams"]
 
 
+def test_transcript_import_dates_exams_recorded_without_one(repo):
+    repo._s["passed_exams"].append("SC-200")
+    preview = repo.preview_transcript_import(SAMPLE)
+    assert "SC-200" in [e["code"] for e in preview["dated_exams"]]
+    assert "SC-200" not in [e["code"] for e in preview["new_exams"]]
+    repo.apply_import(SAMPLE)
+    assert repo._passed_exam_dates()["SC-200"] == date(2026, 10, 30)
+    assert repo.preview_transcript_import(SAMPLE)["dated_exams"] == []
+
+
 def test_add_cpe_entry_rejects_duplicate_and_rounds(repo):
     base = {"title": "Some course", "category": "course", "group": "A", "credits": 2.6,
             "activity_date": "2026-11-01", "credential": "CISSP"}

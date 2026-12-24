@@ -75,7 +75,9 @@ def import_dialog() -> None:
         with st.expander(f"{len(unmatched)} passed exams belong to no active certification (kept as passed exams)"):
             for e in unmatched:
                 st.markdown(f"- **{e['code']}** {e['title']} · passed {e['passed']}")
-    if not (new or upd or exams):
+    if dated := preview["dated_exams"]:
+        st.caption("Pass dates will be added to exams you already have: " + ", ".join(e["code"] for e in dated))
+    if not (new or upd or exams or dated):
         st.success("Everything is already up to date.")
         return
     if st.button("Import", type="primary"):

@@ -74,8 +74,27 @@ def test_duplicate_blocked_ignores_case_and_whitespace():
 
 def test_exam_retake_blocked():
     e = entry(category="exam", exam_code="az-500", credits=D("10"))
-    assert not validate_entry(e, P, passed_exam_codes=["AZ-500"]).ok
-    assert validate_entry(e, P, passed_exam_codes=["SC-100"]).ok
+    assert not validate_entry(e, P, passed_exams=["AZ-500"]).ok
+    assert validate_entry(e, P, passed_exams=["SC-100"]).ok
+
+
+def test_first_claim_for_a_passed_exam_is_not_a_retake():
+    passed = {"SC-200": date(2026, 3, 1)}
+    claim = dict(category="exam", exam_code="sc-200", credits=D("5"))
+    assert validate_entry(entry(**claim, activity_date=date(2026, 3, 1)), P, passed_exams=passed).ok
+    retake = validate_entry(entry(**claim, activity_date=date(2026, 9, 1)), P, passed_exams=passed)
+    assert any("already passed on 2026-03-01" in e for e in retake.errors)
+    # without a date the first pass cannot be told from a retake
+    assert not validate_entry(entry(**claim), P, passed_exams={"SC-200": None}).ok
+
+
+def test_exam_claimed_once_per_credential():
+    first = entry(id="a", title="SC-200", category="exam", exam_code="SC-200", credits=D("5"))
+    again = dict(id="b", title="SC-200 again", category="exam", exam_code="sc-200 ", credits=D("5"),
+                 activity_date=date(2026, 4, 1))
+    assert any("already claimed" in e for e in validate_entry(entry(**again), P, [first]).errors)
+    assert validate_entry(entry(**again, credential="CCSP"), P, [first]).ok  # one exam may count for two bodies
+    assert validate_entry(first, P, [first]).ok  # editing it
 
 
 def test_cycle_progress_states():

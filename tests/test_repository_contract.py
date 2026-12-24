@@ -121,6 +121,13 @@ def test_transcript_import(repo):
     bad = repo.validate_cpe({"title": "SC-200", "category": "exam", "group": "A", "credits": 5,
                              "activity_date": "2026-11-01", "credential": "CISSP", "exam_code": "SC-200"})
     assert any("already passed" in e for e in bad.errors)
+    # ... but the first pass itself can be claimed, once
+    first = {"title": "SC-200", "category": "exam", "group": "A", "credits": 5, "activity_date": "2026-10-30",
+             "credential": "CISSP", "exam_code": "SC-200"}
+    repo.add_cpe_entry(first)
+    again = repo.validate_cpe(first | {"title": "SC-200 again", "activity_date": "2026-10-29"})
+    assert any("already claimed" in e for e in again.errors)
+    assert after["dated_exams"] == []
 
 
 def test_cpe_validation_and_claim(repo):
@@ -155,6 +162,8 @@ def test_evidence_vault(repo):
     other = repo.attach_evidence(volunteering["id"], "design.pdf", "application/pdf", b"%PDF-1.4 design")
     assert other["deduplicated"] and other["id"] != first["id"]  # new file row, shared blob
     assert repo.get_evidence_payload(other["id"]) == b"%PDF-1.4 design"
+    polish = repo.attach_evidence(project["id"], "zaświadczenie.pdf", "application/pdf", b"%PDF-1.4 pl")
+    assert polish["filename"] == "zaświadczenie.pdf" and repo.get_evidence_payload(polish["id"]) == b"%PDF-1.4 pl"
     demo = repo.list_evidence(by_title(entries, "CONFidence 2025, Kraków")["id"])
     assert len(demo) == 2 and repo.get_evidence_payload(demo[0]["id"]) is None
 

@@ -1,0 +1,5 @@
+- Never print the Podman secrets `learntrack_*`.
+- API tests skip unless PostgreSQL runs; start it with `docker compose up -d`.
+- Never check out `*.sh` and `deploy/**` files with CRLF line endings.
+- To change a decision, write a new ADR that supersedes the old one; never edit it away.
+- Record every ADR's Discussion section, even when the answer seems obvious.

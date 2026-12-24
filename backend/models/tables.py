@@ -177,6 +177,7 @@ class PassedExam(Base):
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
     exam_code: Mapped[str] = mapped_column(String(64))
+    passed_on: Mapped[date | None]  # unknown for exams recorded without a date
 
 
 class CpeCycle(Base):

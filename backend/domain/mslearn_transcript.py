@@ -79,9 +79,12 @@ def parse_transcript(text: str) -> dict[str, Any]:
     exam_rows = _table(lines, EXAM_HEADING, EXAM_COLUMNS, EXAM_ROW, "Passed exams")
 
     exams: dict[str, dict[str, str]] = {}
+    pass_dates: dict[str, set[str]] = {}
     for m in exam_rows:
-        name, code, passed = m.groups()
-        exams.setdefault(code.upper()[:64], {"code": code.upper()[:64], "title": name.strip(), "passed": _date(passed)})
+        name, code, passed = m.group(1).strip(), m.group(2).upper()[:64], _date(m.group(3))
+        exam = exams.setdefault(code, {"code": code, "title": name, "passed": passed})
+        exam["passed"] = min(exam["passed"], passed)  # an exam listed twice was first passed on the earlier date
+        pass_dates.setdefault(code, set()).add(passed)
 
     certs: dict[str, dict[str, Any]] = {}
     for m in cert_rows:
@@ -94,7 +97,7 @@ def parse_transcript(text: str) -> dict[str, Any]:
         })
 
     for c in certs.values():
-        c["exams"] = [e for e in exams.values() if e["passed"] == c["earned"]]
+        c["exams"] = [e for e in exams.values() if c["earned"] in pass_dates[e["code"]]]
     by_code: dict[str, int] = {}
     for c in certs.values():
         for e in c["exams"]:

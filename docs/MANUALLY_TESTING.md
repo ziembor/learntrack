@@ -50,10 +50,11 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 - [ ] **Log a claim**: choose the CISSP cycle, enter 1.1 hours → the live check rounds to 1.0 (0.25 steps) before you save.
 - [ ] Enter more than the per-entry cap (e.g. 12 for a work project, cap 10) → a warning names the cap; **Save claim** stays disabled while the check fails.
 - [ ] A valid claim → **Save claim** → it is listed under **Claims & evidence**; CPE progress on the Dashboard goes up.
+- [ ] After importing a transcript, claim a passed exam on its pass date → accepted; claim it again, or on a later date → refused.
 - [ ] A project summary over 250 words → refused with a message.
 
 ### 5.2 Evidence
-- [ ] On a claim, upload a PDF → **Attach** → the file is listed; download it → same file opens.
+- [ ] On a claim, upload a PDF → **Attach** → the file is listed; download it → same file opens. Repeat with a name such as `zaświadczenie.pdf` → the name is kept.
 - [ ] **Remove file** → it is gone.
 - [ ] **Edit or delete** → **Edit CPE claim** dialog; change hours, save; **Delete claim** removes it.
 - [ ] **Audit pack** tab → download → a file with the claims and evidence for the cycle.

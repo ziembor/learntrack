@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Accepted. The exam retake rule is **superseded by [ADR-21](ADR_21_Exam_Claims_Use_Pass_Dates.md)**; the rest still stands. |
 | Date | 2026-11-29 |
 | Deciders | Claude proposed it in the plan; the project owner approved the plan |
 | Related | ADR-05, ADR-07; FR-2, FR-4; `backend/domain/` |

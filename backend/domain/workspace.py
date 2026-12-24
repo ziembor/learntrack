@@ -5,7 +5,7 @@ Records use the same shape everywhere: ISO date strings, float money/credits, st
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
@@ -17,6 +17,7 @@ from backend.domain.enums import OPEN_STATUSES, Status
 from backend.domain.fx import normalize
 
 Record = dict[str, Any]
+PassedExams = Collection[str] | Mapping[str, date | None]  # codes, with the pass date when it is known
 
 COMMITTED_STATUSES = frozenset({s.value for s in Status} - {Status.PLANNED, Status.PREPARE, Status.ABANDON})
 CREDENTIAL_DIFF_FIELDS = ("name", "credential_number", "earned", "expires", "exams")
@@ -68,7 +69,7 @@ def validate_cpe(
     entry: Mapping[str, Any],
     cycles: Iterable[Mapping[str, Any]],
     entries: Iterable[Mapping[str, Any]],
-    passed_exams: Iterable[str],
+    passed_exams: PassedExams,
 ) -> ValidationResult:
     credential = entry.get("credential", "")
     cycle = next((c for c in cycles if c["credential"] == credential), None)
@@ -78,7 +79,7 @@ def validate_cpe(
         to_entry(entry),
         profile,
         existing=[to_entry(e) for e in entries],
-        passed_exam_codes=list(passed_exams),
+        passed_exams=passed_exams,
         tier=tier,
     )
 
@@ -88,17 +89,21 @@ def validate_cpe_edit(
     entry: Mapping[str, Any],
     cycles: Iterable[Mapping[str, Any]],
     entries: Iterable[Mapping[str, Any]],
-    passed_exams: Iterable[str],
+    passed_exams: PassedExams,
 ) -> ValidationResult:
-    """Re-check an edited claim: it is not its own duplicate, and keeping its exam code is not a retake."""
+    """Re-check an edited claim: it is not its own duplicate, and keeping its exam code is not a retake.
+
+    When the pass date is known, moving the claim to another date is checked like a new claim.
+    """
     entries = list(entries)
     original = next((e for e in entries if str(e.get("id")) == str(entry_id)), None)
     if original is None:
         raise KeyError(entry_id)
-    code = (entry.get("exam_code") or "").strip().upper()
-    passed = list(passed_exams)
-    if code and code == (original.get("exam_code") or "").strip().upper():
-        passed = [p for p in passed if p.strip().upper() != code]
+    code = cpe_rules.exam_key(entry.get("exam_code"))
+    passed = cpe_rules.passed_on_by_code(passed_exams)
+    same_date = to_date(entry.get("activity_date")) == to_date(original.get("activity_date"))
+    if code == cpe_rules.exam_key(original.get("exam_code")) and (same_date or passed.get(code) is None):
+        passed.pop(code, None)
     return validate_cpe({**entry, "id": str(entry_id)}, cycles, entries, passed)
 
 
@@ -193,7 +198,7 @@ def _merged_value(field: str, have: Any, new: Any) -> Any:
 
 
 def transcript_preview(
-    credentials: Iterable[Mapping[str, Any]], passed_exams: Iterable[str], transcript: Mapping[str, Any]
+    credentials: Iterable[Mapping[str, Any]], passed_exams: PassedExams, transcript: Mapping[str, Any]
 ) -> Record:
     """Diff a parsed MS Learn transcript (see ``mslearn_transcript``) against what the learner already has."""
     credentials = list(credentials)
@@ -216,13 +221,15 @@ def transcript_preview(
             if (value or None) != (old or None):
                 changes[k] = [old, value]
         (updated if changes else unchanged).append(c | {"cert_id": have["cert_id"], "changes": changes})
-    passed = {code.strip().upper() for code in passed_exams}
+    passed = cpe_rules.passed_on_by_code(passed_exams)
     attached = {e["code"] for c in incoming for e in c["exams"]}
     return {
         "new_credentials": new,
         "updated_credentials": updated,
         "unchanged_credentials": unchanged,
         "new_exams": [e for e in transcript["passed_exams"] if e["code"] not in passed],
+        # recorded earlier without a date: the transcript supplies it
+        "dated_exams": [e for e in transcript["passed_exams"] if e["code"] in passed and passed[e["code"]] is None],
         "unmatched_exams": [e for e in transcript["passed_exams"] if e["code"] not in attached],
     }
 

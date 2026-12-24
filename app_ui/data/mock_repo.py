@@ -159,8 +159,13 @@ class MockRepository(MockTeamMixin):
             raise KeyError(credential_id)
         self._s["credentials"] = [c for c in self._s["credentials"] if c["id"] != credential_id]
 
+    def _passed_exam_dates(self) -> dict[str, date | None]:
+        """Fixtures list plain codes; the pass date is known only for imported exams."""
+        dates = self._s.get("passed_on", {})
+        return {code: ws.to_date(dates.get(code)) for code in self._s["passed_exams"]}
+
     def preview_transcript_import(self, text: str) -> Record:
-        return ws.transcript_preview(self._s["credentials"], self._s["passed_exams"], parse_transcript(text))
+        return ws.transcript_preview(self._s["credentials"], self._passed_exam_dates(), parse_transcript(text))
 
     def apply_import(self, text: str) -> Record:
         preview = self.preview_transcript_import(text)
@@ -171,6 +176,8 @@ class MockRepository(MockTeamMixin):
                 if have["cert_id"] == c["cert_id"]:
                     have.update({k: new for k, (_old, new) in c["changes"].items()})
         self._s["passed_exams"].extend(e["code"] for e in preview["new_exams"])
+        self._s.setdefault("passed_on", {}).update(
+            {e["code"]: e["passed"] for e in preview["new_exams"] + preview["dated_exams"]})
         return {
             "added": len(preview["new_credentials"]),
             "updated": len(preview["updated_credentials"]),
@@ -197,7 +204,7 @@ class MockRepository(MockTeamMixin):
         return self._s["cpe_entries"]
 
     def validate_cpe(self, entry: Record) -> ValidationResult:
-        return ws.validate_cpe(entry, self._s["cycles"], self._s["cpe_entries"], self._s["passed_exams"])
+        return ws.validate_cpe(entry, self._s["cycles"], self._s["cpe_entries"], self._passed_exam_dates())
 
     def add_cpe_entry(self, entry: Record) -> Record:
         result = self.validate_cpe(entry)
@@ -212,7 +219,7 @@ class MockRepository(MockTeamMixin):
 
     def validate_cpe_edit(self, entry_id: str, entry: Record) -> ValidationResult:
         return ws.validate_cpe_edit(entry_id, entry, self._s["cycles"], self._s["cpe_entries"],
-                                    self._s["passed_exams"])
+                                    self._passed_exam_dates())
 
     def update_cpe_entry(self, entry_id: str, entry: Record) -> Record:
         result = self.validate_cpe_edit(entry_id, entry)  # KeyError for an unknown id

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from backend.api.downloads import attachment_headers
 from backend.api.schemas import ProviderIn, ProviderPatch
 from backend.domain import team
 from backend.services.store import WorkspaceStore
@@ -99,7 +100,7 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
         meta, payload = await svc.member_evidence(member_id, evidence_id)
         if payload is None:
             raise HTTPException(404, "This demo file has no stored content.")
-        return Response(payload, media_type=meta["mime"])
+        return Response(payload, media_type=meta["mime"], headers=attachment_headers(meta["filename"]))
 
     # ---- tenant admin ------------------------------------------------------------------------
     @r.patch("/admin/members/{member_id}")
