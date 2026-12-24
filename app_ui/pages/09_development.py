@@ -138,7 +138,7 @@ def plan_dialog(item: dict) -> None:
 
 @st.dialog("Starter lists", width="large")
 def starter_dialog() -> None:
-    st.caption("Suggestions to choose from, not a standard. Tick what fits you and change the perspective if needed. "
+    st.caption("First drafts to choose from, not a standard. Tick what fits you and change the perspective if needed. "
                "You rate your own level afterwards.")
     name = st.selectbox("List", list(STARTER_LISTS), key="dv_starter_list")
     offers = suggestions(name, {i["starter_code"] for i in items if i.get("starter_code")})

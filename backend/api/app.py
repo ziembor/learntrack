@@ -40,6 +40,7 @@ from backend.models import Tenant, User
 from backend.seed import load_persona
 from backend.services.store import NotFound, WorkspaceStore
 from backend.settings import Settings, get_settings, today
+from backend.version import VERSION
 
 API = "/api/v1"
 
@@ -74,7 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         await engine.dispose()
 
-    app = FastAPI(title="LearnTrack API", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="LearnTrack API", version=VERSION, lifespan=lifespan)
     app.state.settings = settings
     app.state.token_cipher = cipher
 

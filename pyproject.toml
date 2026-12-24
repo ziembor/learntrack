@@ -1,6 +1,6 @@
 [project]
 name = "learntrack"
-version = "0.1.0"
+version = "0.4.0"
 description = "LearnTrack: personal learning roadmap, credentials and CPE tracker (milestone 1: clickable prototype)"
 readme = "README.md"
 requires-python = ">=3.13"
