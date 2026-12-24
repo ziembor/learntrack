@@ -249,7 +249,7 @@ def test_platform_admin_creates_tenants(api_client):
 
 
 # ---- first sign-in: invite / domain mapping (ADR-18) ------------------------------------------------
-def test_first_sign_in_joins_by_invite_or_verified_domain(api_client):
+def test_first_sign_in_joins_by_verified_domain_only(api_client):
     from backend.auth.oidc import Identity
     from backend.auth.sessions import user_for_identity
     from backend.db import make_engine, make_sessionmaker
@@ -288,7 +288,9 @@ def test_first_sign_in_joins_by_invite_or_verified_domain(api_client):
         assert asyncio.run(join(f"a{tag}@kestrel.example")) == ("kestrel", "learner")
         assert asyncio.run(join(f"b{tag}@kestrel.example", verified=False))[0].startswith("personal-")
         assert asyncio.run(join(f"c{tag}@kestrel.example", issuer="https://evil.example"))[0].startswith("personal-")
-        assert asyncio.run(join(f"d{tag}@elsewhere.example", invite_role="manager")) == ("kestrel", "manager")
+        # An invite only adds the role where the domain joins anyway; alone it waits for the person (ADR-28).
+        assert asyncio.run(join(f"d{tag}@kestrel.example", invite_role="manager")) == ("kestrel", "manager")
+        assert asyncio.run(join(f"e{tag}@elsewhere.example", invite_role="manager"))[0].startswith("personal-")
     finally:
         asyncio.run(cleanup(tag))
 

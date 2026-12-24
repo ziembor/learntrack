@@ -9,10 +9,10 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from backend.api.downloads import attachment_headers
-from backend.api.schemas import ProviderIn, ProviderPatch
+from backend.api.schemas import ProviderIn, ProviderPatch, _In
 from backend.domain import team
 from backend.services.store import WorkspaceStore
 from backend.services.team import TeamService
@@ -20,35 +20,35 @@ from backend.services.team import TeamService
 API = "/api/v1"
 
 
-class MemberPatch(BaseModel):
+class MemberPatch(_In):
     role: str | None = None
     cost_center_id: str | None = None
     clear_cost_center: bool = False
 
 
-class CostCenterIn(BaseModel):
+class CostCenterIn(_In):
     id: str | None = None
     code: str = Field(max_length=32)
     name: str = Field(max_length=200)
-    annual_budget: float = Field(ge=0)
+    annual_budget: float = Field(ge=0, lt=1e10)
     currency: str
 
 
-class DomainIn(BaseModel):
+class DomainIn(_In):
     domain: str = Field(max_length=253)
     issuer: str = Field(max_length=500)
 
 
-class InviteIn(BaseModel):
+class InviteIn(_In):
     email: str = Field(max_length=320)
     role: str
 
 
-class CurrencyIn(BaseModel):
+class CurrencyIn(_In):
     base_currency: str
 
 
-class TenantIn(BaseModel):
+class TenantIn(_In):
     name: str = Field(max_length=200)
     slug: str = Field(max_length=64)
     base_currency: str
@@ -115,6 +115,10 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
         if body.clear_cost_center:
             fields["cost_center_id"] = None
         return await svc.update_member(member_id, fields)
+
+    @r.delete("/admin/members/{member_id}", status_code=204)
+    async def remove_member(member_id: str, svc: Admin) -> None:
+        await svc.remove_member(member_id)
 
     @r.get("/admin/cost-centers")
     async def cost_centers(svc: Manager) -> list[dict[str, Any]]:  # managers see them in budget filters

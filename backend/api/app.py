@@ -9,10 +9,12 @@ from datetime import date, datetime, timezone
 from typing import Annotated, Any
 
 import httpx
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
 
 from backend.api.schemas import (
     ActivityIn,
@@ -37,12 +39,18 @@ from backend.auth.sessions import resolve_session
 from backend.db import engine_for, make_sessionmaker
 from backend.domain import workspace as ws
 from backend.models import Tenant, User
-from backend.seed import load_persona
+from backend.seed import get_or_create_user, load_persona
+from backend.services import membership
 from backend.services.store import NotFound, WorkspaceStore
 from backend.settings import Settings, get_settings, today
 from backend.version import VERSION
 
 API = "/api/v1"
+
+
+# FastAPI reads a JSON body before it checks who is calling, so the size must be limited for everyone.
+MAX_BODY = 2 * 1024 * 1024  # the largest JSON body is a pasted transcript, far below this
+FORM_OVERHEAD = 64 * 1024  # multipart boundaries and headers around an evidence file
 
 
 def is_platform_admin(user: User, settings: Settings) -> bool:
@@ -75,7 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         await engine.dispose()
 
-    app = FastAPI(title="LearnTrack API", version=VERSION, lifespan=lifespan)
+    app = FastAPI(title="LearnTrack API", version=VERSION, lifespan=lifespan, max_body_size=MAX_BODY)
     app.state.settings = settings
     app.state.token_cipher = cipher
 
@@ -90,6 +98,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(ValueError)
     async def _invalid(_: Request, exc: ValueError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=422)
+
+    @app.exception_handler(DBAPIError)
+    async def _refused_by_database(_: Request, exc: DBAPIError) -> JSONResponse:
+        """A value the checks above let through but PostgreSQL cannot store (SQLSTATE class 22, data exception)."""
+        if not str(getattr(exc.orig, "sqlstate", "") or "").startswith("22"):
+            raise exc
+        return JSONResponse({"detail": "One of the values cannot be saved. Check the text and numbers."},
+                            status_code=422)
 
     async def session(request: Request) -> AsyncIterator[AsyncSession]:
         async with request.app.state.sessionmaker() as s, s.begin():
@@ -144,7 +160,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def reset(store: Store) -> None:
         if not settings.dev_login_enabled or not store.user.dev_login:
             raise HTTPException(404, "Only demo users can be reset.")
-        await load_persona(store.s, store.user, store.tenant)
+        # Puts a demo colleague back into their organisation if they were removed from it.
+        user, tenant, _ = await get_or_create_user(store.s, store.user.dev_login)
+        await load_persona(store.s, user, tenant)
 
     # ---- profile --------------------------------------------------------------
     @app.get(f"{API}/me")
@@ -154,6 +172,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.patch(f"{API}/me")
     async def patch_me(body: ProfilePatch, store: Store) -> dict[str, Any]:
         return await store.update_profile(body.model_dump(exclude_unset=True))
+
+    # ---- invites for the caller (ADR-28) ----------------------------------------
+    @app.get(f"{API}/invites")
+    async def my_invites(store: Store) -> list[dict[str, Any]]:
+        return await membership.my_invites(store)
+
+    @app.post(f"{API}/invites/{{invite_id}}/accept", status_code=204)
+    async def accept_invite(invite_id: str, store: Store) -> None:
+        await membership.accept_invite(store, invite_id)
+
+    @app.post(f"{API}/invites/{{invite_id}}/decline", status_code=204)
+    async def decline_invite(invite_id: str, store: Store) -> None:
+        await membership.decline_invite(store, invite_id)
 
     # ---- roadmap --------------------------------------------------------------
     @app.get(f"{API}/providers")
@@ -295,14 +326,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def evidence(store: Store, entry_id: str | None = Query(None)) -> list[dict[str, Any]]:
         return await store.list_evidence(entry_id)
 
-    @app.post(f"{API}/cpe/entries/{{entry_id}}/evidence", status_code=201)
-    async def upload_evidence(entry_id: str, store: Store, file: UploadFile = File(...)) -> dict[str, Any]:
-        payload = await file.read(settings.max_upload_bytes + 1)
+    @app.post(f"{API}/cpe/entries/{{entry_id}}/evidence", status_code=201,
+              max_body_size=settings.max_upload_bytes + FORM_OVERHEAD)
+    async def upload_evidence(entry_id: str, store: Store, request: Request) -> dict[str, Any]:
+        # Read here, not as a File(...) parameter: FastAPI would read the upload before it checks the session.
+        async with request.form(max_files=1, max_fields=1) as form:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(422, "Send the file in the form field “file”.")
+            payload = await file.read(settings.max_upload_bytes + 1)
+            filename, mime = file.filename or "evidence", file.content_type or ""
         if len(payload) > settings.max_upload_bytes:
             raise HTTPException(413, f"File is larger than {settings.max_upload_bytes // (1024 * 1024)} MB.")
         if not payload:
             raise HTTPException(422, "File is empty.")
-        return await store.attach_evidence(entry_id, file.filename or "evidence", file.content_type or "", payload)
+        return await store.attach_evidence(entry_id, filename, mime, payload)
 
     @app.get(f"{API}/evidence/{{evidence_id}}/content")
     async def evidence_content(evidence_id: str, store: Store) -> Response:

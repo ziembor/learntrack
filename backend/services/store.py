@@ -7,6 +7,7 @@ HTTP layer stays thin and the UI sees the same data in mock and API mode.
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -173,6 +174,20 @@ def evidence_dict(f: EvidenceFile) -> Record:
         "size": f.size_bytes, "sha256": f.sha256_hash, "uploaded_at": f.uploaded_at.isoformat(),
         "has_payload": f.blob_id is not None,
     }
+
+
+MIME = re.compile(r"[A-Za-z0-9][\w.+-]{0,62}/[A-Za-z0-9][\w.+-]{0,62}")
+MAX_FILENAME = 255
+
+
+def clean_file(filename: str, mime: str) -> tuple[str, str]:
+    """A storable name and type for an uploaded file. Both come from the browser, so neither is trusted."""
+    name = "".join(ch for ch in filename if ch.isprintable()).strip() or "evidence"
+    if len(name) > MAX_FILENAME:
+        stem, dot, ext = name.rpartition(".")
+        ext = f".{ext}" if dot and len(ext) <= 10 else ""
+        name = (stem or name)[:MAX_FILENAME - len(ext)] + ext
+    return name, mime if MIME.fullmatch(mime) else "application/octet-stream"
 
 
 def _coerce(field: str, value: Any) -> Any:
@@ -570,6 +585,7 @@ class WorkspaceStore:
         return [evidence_dict(f) for f in await self.s.scalars(q)]
 
     async def attach_evidence(self, entry_id: str, filename: str, mime: str, payload: bytes) -> Record:
+        filename, mime = clean_file(filename, mime)
         entry = await self._entry(entry_id)
         sha = hashlib.sha256(payload).hexdigest()
         same = await self.s.scalar(
@@ -585,7 +601,7 @@ class WorkspaceStore:
         blob_id, _ = await self._store_blob(sha, payload)
         row = EvidenceFile(
             tenant_id=self.tenant.id, entry_id=entry.id, blob_id=blob_id, filename=filename,
-            mime=mime or "application/octet-stream", size_bytes=len(payload), sha256_hash=sha,
+            mime=mime, size_bytes=len(payload), sha256_hash=sha,
             uploaded_at=self.today,
         )
         self.s.add(row)

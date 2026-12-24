@@ -97,6 +97,7 @@ class MockRepository(MockTeamMixin):
 
     def reset(self) -> None:
         self._store.pop(self.persona_id, None)
+        self._rejoin()
 
     # ---- roadmap ------------------------------------------------------------
     def list_providers(self) -> list[Record]:

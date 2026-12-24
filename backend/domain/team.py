@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,11 @@ Record = dict[str, Any]
 ROLES = ("learner", "manager", "tenant_admin")
 ROLE_LABELS = {"learner": "Learner", "manager": "Manager / Auditor", "tenant_admin": "Tenant Admin"}
 _RANK = {r: i for i, r in enumerate(ROLES)}
+
+
+def is_email(text: str) -> bool:
+    """Good enough to catch a typing mistake; only the sign-in provider can say that an address is real."""
+    return len(text) <= 320 and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s.]+", text) is not None
 
 
 class LastAdminError(ValueError):

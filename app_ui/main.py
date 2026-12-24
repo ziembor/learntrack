@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:  # allow running without an editable install
 
 import streamlit as st  # noqa: E402
 
+from app_ui.components import invites as invites_page  # noqa: E402
 from app_ui.components import onboarding as onboarding_wizard  # noqa: E402
 from app_ui.components import sidebar  # noqa: E402
 from app_ui.data.repository import auth_config, get_repo, today  # noqa: E402
@@ -69,7 +70,16 @@ def _organisation_pages() -> dict[str, list]:
     return {"Organisation": pages} if pages else {}
 
 
-if not profile.get("onboarded"):
+my_invites = invites_page.pending(repo, profile)
+
+
+def invitation() -> None:
+    invites_page.render(repo, my_invites)
+
+
+if my_invites:
+    nav = st.navigation([st.Page(invitation, title="Invitation", icon="✉️")])
+elif not profile.get("onboarded"):
     nav = st.navigation([st.Page(onboarding, title="Welcome", icon="👋")])
 else:
     nav = st.navigation(
