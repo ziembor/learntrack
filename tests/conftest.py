@@ -37,6 +37,8 @@ def _db_reachable(url: str) -> bool:
 def api_client():
     """FastAPI TestClient on a migrated + seeded test database (skips if Postgres is not running)."""
     if not _db_reachable(TEST_DB_URL):
+        if os.environ.get("LEARNTRACK_REQUIRE_SERVICES"):  # CI: a missing database must not pass as "skipped"
+            pytest.fail("PostgreSQL test database not reachable.")
         pytest.skip("PostgreSQL test database not reachable; run `docker compose up -d` (see README).")
     from alembic import command
     from alembic.config import Config

@@ -376,3 +376,103 @@ def test_colleagues_cannot_reach_each_others_rows_by_id(api_client):
     assert dup["deduplicated"] is False
     for who, eid in ((morgan, ev["id"]), (riley, dup["id"])):
         api_client.delete(f"/api/v1/evidence/{eid}", headers=who)
+
+
+# ---- email domains need a Platform Admin (ADR-24) -----------------------------------------------------------
+def test_a_claimed_domain_joins_nobody_until_approved(api_client):
+    from fastapi.testclient import TestClient
+
+    from backend.api.app import create_app
+    from backend.auth.oidc import Identity
+    from backend.auth.sessions import _organisation_for
+    from backend.db import make_engine, make_sessionmaker
+    from backend.settings import Settings
+
+    issuer = "https://idp.example"
+
+    async def joins(domain):
+        engine = make_engine(TEST_DB_URL)
+        try:
+            async with make_sessionmaker(engine)() as s:
+                tenant, _role, how = await _organisation_for(s, Identity(issuer, "x", f"new@{domain}", "New", True))
+                return (tenant.slug, how) if tenant else None
+        finally:
+            await engine.dispose()
+
+    with TestClient(create_app(Settings(_env_file=None, database_url=TEST_DB_URL, dev_login=True,
+                                        platform_admins="alex"))) as c:
+        name = f"d{uuid.uuid4().hex[:10]}.example"
+        claim = c.post("/api/v1/admin/domains", json={"domain": name, "issuer": issuer}, headers=H["morgan"]).json()
+        assert claim["approved"] is False and asyncio.run(joins(name)) is None
+        for method, path in (("GET", "/api/v1/platform/domains"), ("DELETE", f"/api/v1/platform/domains/{claim['id']}"),
+                             ("POST", f"/api/v1/platform/domains/{claim['id']}/approve")):
+            assert c.request(method, path, headers=H["morgan"]).status_code == 403
+
+        # A pending claim does not stop the Platform Admin from giving the domain to its real owner.
+        slug = f"t{uuid.uuid4().hex[:10]}"
+        assert c.post("/api/v1/platform/tenants", json={"name": "Owner", "slug": slug, "base_currency": "PLN",
+                                                        "domain": name, "issuer": issuer}, headers=H["alex"]).status_code == 201
+        assert asyncio.run(joins(name)) == (slug, "domain")
+        r = c.post(f"/api/v1/platform/domains/{claim['id']}/approve", headers=H["alex"])
+        assert r.status_code == 422 and "already mapped" in r.text
+        assert asyncio.run(joins(name)) == (slug, "domain")
+        assert c.delete(f"/api/v1/platform/domains/{claim['id']}", headers=H["alex"]).status_code == 204
+
+        other = f"d{uuid.uuid4().hex[:10]}.example"
+        claim = c.post("/api/v1/admin/domains", json={"domain": other, "issuer": issuer}, headers=H["morgan"]).json()
+        listed = c.get("/api/v1/platform/domains", headers=H["alex"]).json()
+        assert next(d for d in listed if d["id"] == claim["id"])["tenant"] == "Kestrel Labs"
+        assert c.post(f"/api/v1/platform/domains/{claim['id']}/approve", headers=H["alex"]).status_code == 204
+        assert asyncio.run(joins(other)) == ("kestrel", "domain")
+        actions = [e["action"] for e in c.get("/api/v1/admin/audit-events", headers=H["morgan"]).json()[:4]]
+        assert "domain.approve" in actions and "domain.reject" in actions
+        assert c.delete(f"/api/v1/platform/domains/{claim['id']}", headers=H["alex"]).status_code == 204
+        assert asyncio.run(joins(other)) is None
+
+
+def test_mock_domain_approval(monkeypatch):
+    from app_ui.data.mock_repo import MockRepository
+    from tests.conftest import TODAY
+
+    monkeypatch.setenv("LEARNTRACK_PLATFORM_ADMINS", "alex")
+    store: dict = {}
+    morgan, alex = MockRepository(store, "morgan", TODAY), MockRepository(store, "alex", TODAY)
+    claim = morgan.add_domain("new.example", "https://idp.example")
+    assert claim["approved"] is False
+    with pytest.raises(ValueError, match="already mapped"):
+        morgan.add_domain("new.example", "https://idp.example")
+    with pytest.raises(PermissionError):
+        morgan.approve_domain(claim["id"])
+    assert alex.list_domain_claims()[0]["domain"] == "new.example"  # pending first
+    alex.approve_domain(claim["id"])
+    assert next(d for d in morgan.list_domains() if d["id"] == claim["id"])["approved"] is True
+    alex.reject_domain(claim["id"])
+    assert all(d["id"] != claim["id"] for d in morgan.list_domains())
+
+
+def test_team_figures_take_a_fixed_number_of_queries(api_client):
+    """One query per table for the whole team, not some for each member."""
+    from sqlalchemy import event, select
+
+    from backend.db import make_engine, make_sessionmaker
+    from backend.models import Tenant, User
+    from backend.services.store import WorkspaceStore
+    from backend.services.team import TeamService
+    from tests.conftest import TODAY
+
+    async def count():
+        engine = make_engine(TEST_DB_URL)
+        seen = []
+        event.listen(engine.sync_engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+        try:
+            async with make_sessionmaker(engine)() as s:
+                riley = await s.scalar(select(User).where(User.dev_login == "riley"))
+                svc = TeamService(WorkspaceStore(s, riley, await s.get(Tenant, riley.tenant_id), TODAY))
+                seen.clear()
+                rows = await svc._member_data()
+                return len(rows), len(seen)
+        finally:
+            await engine.dispose()
+
+    members, queries = asyncio.run(count())
+    assert members >= 4 and queries == 5  # cost centers, cycles, members, activities, credentials

@@ -35,6 +35,10 @@ def _norm(field: str, value: Any) -> Any:
     return str(value).strip() if isinstance(value, str) else value
 
 
+def _shown(value: Any) -> str:
+    return "—" if value is None else f"{value:g}" if isinstance(value, float) else str(value)
+
+
 def claim_changes(original: Record, edited: Record) -> list[str]:
     """Readable list of what an edit changes, e.g. "Credits: 2 → 3". Empty when nothing changed."""
     out = []
@@ -45,14 +49,33 @@ def claim_changes(original: Record, edited: Record) -> list[str]:
         if field == "summary":
             out.append(f"{label} {'added' if old is None else 'removed' if new is None else 'rewritten'}")
         else:
-            fmt = (lambda v: "—" if v is None else f"{v:g}" if isinstance(v, float) else str(v))
-            out.append(f"{label}: {fmt(old)} → {fmt(new)}")
+            out.append(f"{label}: {_shown(old)} → {_shown(new)}")
     return out
 
 
 def _safe(name: str, limit: int = 60) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
     return (cleaned or "file")[:limit]
+
+
+def _file_name(name: str, used: set[str]) -> str:
+    """A safe name not yet in ``used`` (which it joins). Case is ignored, as on Windows and macOS."""
+    stem, dot, ext = name.rpartition(".")
+    if not dot or not re.fullmatch(r"[A-Za-z0-9]{1,10}", ext):
+        stem, ext = name, ""
+    stem, suffix = _safe(stem), f".{ext}" if ext else ""
+    candidate, n = f"{stem}{suffix}", 1
+    while candidate.lower() in used:
+        n += 1
+        candidate = f"{stem}_{n}{suffix}"
+    used.add(candidate.lower())
+    return candidate
+
+
+def _cell(text: Any) -> str:
+    """Text for a CSV cell. A leading quote stops spreadsheets from running it as a formula."""
+    text = str(text or "")
+    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
 
 
 def audit_pack(
@@ -76,19 +99,20 @@ def audit_pack(
         for n, e in enumerate(entries, 1):
             files = by_entry.get(e["id"], [])
             folder = f"evidence/{n:03d}_{e['activity_date']}_{_safe(e['title'], 40)}"
-            names = []
+            names: list[str] = []
+            used: set[str] = set()
             for f in files:
                 payload = get_payload(f["id"])
                 if payload is None:
                     missing_files.append(f"{e['activity_date']} {e['title']}: {f['filename']}")
                     continue
-                path = f"{folder}/{_safe(f['filename'])}"
+                path = f"{folder}/{_file_name(f['filename'], used)}"
                 z.writestr(path, payload)
                 names.append(path)
             if not files:
                 missing_claims.append(f"{e['activity_date']} {e['title']} ({e['credits']} CPE)")
-            w.writerow([e["activity_date"], e["title"], e["category"], e["group"], e["credits"],
-                        e.get("exam_code") or "", e.get("summary") or "", "; ".join(names)])
+            w.writerow([e["activity_date"], _cell(e["title"]), _cell(e["category"]), e["group"], e["credits"],
+                        _cell(e.get("exam_code")), _cell(e.get("summary")), "; ".join(names)])
         z.writestr("claims.csv", rows.getvalue())
         readme = [f"{credential} CPE audit pack", "", f"Claims: {len(entries)}",
                   f"Total credits: {sum(float(e['credits']) for e in entries):g}", ""]

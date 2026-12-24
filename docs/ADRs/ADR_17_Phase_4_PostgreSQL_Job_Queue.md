@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (slice A: queue, worker, scheduler, FX sync, expiry alerts, maintenance). Slice B: the MS Learn import reads a pasted transcript (see Follow-ups); PDF catalog parsing is waiting for a real sample. |
+| Status | Accepted (slice A: queue, worker, scheduler, FX sync, expiry alerts, maintenance). Slice B: the MS Learn import reads a pasted transcript (see Follow-ups); PDF catalog parsing is waiting for a real sample. The alert uniqueness rule is **superseded by [ADR-22](ADR_22_Expiry_Alerts_Per_Expiry_Date.md)**. |
 | Date | 2026-11-29 |
 | Deciders | Project owner ("Go to next phase", after skipping RLS), main working session |
 | Related | ADR-06 (PostgreSQL only), ADR-13 (phase order, verify PG19 claims), ADR-16 (sign-in), req NFR-1, FR-3, compose `worker-sync` and `scheduler` |

@@ -159,8 +159,9 @@ class ApiRepository:
     def add_cycle(self, cycle: Record) -> Record:
         return self._send("POST", "/cycles", json=cycle).json()
 
-    def update_cycle(self, credential: str, **fields: Any) -> Record:
-        return self._send("PATCH", f"/cycles/{credential}", json=fields).json()
+    def update_cycle(self, credential: str, start: str | None = None, **fields: Any) -> Record:
+        return self._send("PATCH", f"/cycles/{credential}", params={"start": start} if start else {},
+                          json=fields).json()
 
     def list_cpe_entries(self) -> list[Record]:
         return self._get("/cpe/entries")
@@ -259,8 +260,9 @@ class ApiRepository:
     def team_budget(self, year: int | None = None) -> list[Record]:
         return self._get("/team/budget", year=year)
 
-    def member_audit_bundle(self, member_id: str, credential: str) -> Record:
-        r = self._c.get(f"{API}/team/members/{member_id}/audit", params={"credential": credential},
+    def member_audit_bundle(self, member_id: str, credential: str, start: str | None = None) -> Record:
+        r = self._c.get(f"{API}/team/members/{member_id}/audit",
+                        params={"credential": credential} | ({"start": start} if start else {}),
                         headers=self._headers())
         return self._check(r).json()  # never memoised: each export is logged
 
@@ -320,6 +322,15 @@ class ApiRepository:
 
     def delete_tenant_provider(self, provider_id: str) -> str:
         return self._delete_provider("/admin/providers", provider_id)
+
+    def list_domain_claims(self) -> list[Record]:
+        return self._get("/platform/domains")
+
+    def approve_domain(self, domain_id: str) -> None:
+        self._send("POST", f"/platform/domains/{domain_id}/approve")
+
+    def reject_domain(self, domain_id: str) -> None:
+        self._send("DELETE", f"/platform/domains/{domain_id}")
 
     def list_tenants(self) -> list[Record]:
         return self._get("/platform/tenants")

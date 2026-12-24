@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import timedelta
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -10,7 +9,7 @@ from app_ui.components.widgets import STATE_COLORS, badge, empty_state, money, n
 from app_ui.data.insights import agenda, attention_items, effort_summary, learning_year
 from app_ui.data.repository import get_repo
 from backend.domain.enums import OPEN_STATUSES
-from backend.domain.workspace import profile_for
+from backend.domain.workspace import open_cycles, profile_for
 
 # Chart colours (reference palette, light steps): one hue for "how much", gray for references.
 BLUE = "#2a78d6"
@@ -26,7 +25,7 @@ today = repo.today
 base = profile["base_currency"]
 
 credentials = repo.list_credentials()
-cycles = repo.cycle_summary()
+cycles = open_cycles(repo.cycle_summary())
 spend = pd.DataFrame(repo.spend_summary(year=today.year))
 activities = repo.list_activities()
 
@@ -186,12 +185,14 @@ with left:
                               legend=dict(orientation="h", y=1.08, x=1, xanchor="right"), yaxis_title=unit,
                               yaxis=dict(rangemode="tozero", gridcolor="rgba(128,128,128,0.15)"),
                               xaxis=dict(showgrid=False))
-            st.plotly_chart(fig, width="stretch", key=f"burnup-{rec['credential']}")
+            st.plotly_chart(fig, width="stretch", key=f"burnup-{rec['credential']}-{rec['start']}")
             per_month = float(prog.remaining_total) / max(prog.days_left / 30.4, 1)
             note = (f"{prog.days_left} days left · about **{per_month:.1f} {unit} per month** to finish on time"
                     if prog.remaining_total > 0 and prog.days_left > 0 else f"{prog.days_left} days left")
             if roll:
                 note += f" · {num(roll)} {unit} will roll over to the next cycle"
+            if prog.carried_in:
+                note += f" · includes {num(prog.carried_in)} {unit} carried over from the previous cycle"
             if prog.annual_minimum:
                 note += (f" · {today.year}: {num(prog.year_earned)} of {num(prog.annual_minimum)} required this year")
             st.caption(note)
@@ -282,7 +283,7 @@ else:
         st.dataframe(
             pd.DataFrame({
                 "Item": top["title"],
-                "Amount": [money(a, c) for a, c in zip(top["amount"], top["currency"])],
+                "Amount": [money(a, c) for a, c in zip(top["amount"], top["currency"], strict=False)],
                 f"In {base}": top["amount_base"].round(0),
                 "Paid by": top["funding_source"],
             }),

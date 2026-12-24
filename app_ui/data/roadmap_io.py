@@ -268,7 +268,7 @@ def plan_import(df: pd.DataFrame, activities: list[dict], providers: list[dict],
     """Check every row against the roadmap and the learning sources. Nothing is written here."""
     plan = ImportPlan()
     columns = [str(c).strip() for c in df.columns]
-    unknown = [c for c, cl in zip(df.columns, columns) if cl.lower() not in HEADER_TO_FIELD]
+    unknown = [c for c, cl in zip(df.columns, columns, strict=False) if cl.lower() not in HEADER_TO_FIELD]
     if unknown:
         plan.errors.append(f"Unknown columns (rename or remove them): {', '.join(map(str, unknown))}.")
         return plan

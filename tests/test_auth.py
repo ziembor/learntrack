@@ -112,6 +112,8 @@ def _idp_up() -> bool:
 @pytest.fixture(scope="module")
 def oidc_client(api_client):
     if not _idp_up():
+        if os.environ.get("LEARNTRACK_REQUIRE_SERVICES"):
+            pytest.fail("Mock IdP not reachable.")
         pytest.skip("Mock IdP not reachable; run `docker compose --profile oidc up -d` (see README).")
     from fastapi.testclient import TestClient
 

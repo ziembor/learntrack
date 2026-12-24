@@ -42,7 +42,7 @@ def _error_page(message: str, ui_url: str, status: int = 400) -> HTMLResponse:
 
 def add_auth_routes(app: FastAPI, settings: Settings, session_dep: Callable[..., Any]) -> None:
     router = APIRouter(prefix="/auth", tags=["auth"])
-    Session = Annotated[AsyncSession, Depends(session_dep)]
+    Session = Annotated[AsyncSession, Depends(session_dep, scope="function")]
     cookie_opts = {"httponly": True, "samesite": "lax", "secure": settings.cookie_secure, "path": "/"}
 
     def oidc(request: Request) -> OidcClient:

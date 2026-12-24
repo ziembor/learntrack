@@ -249,6 +249,9 @@ class CycleProgress:
         return float(min(self.counted_total / self.required_total, Decimal(1)))
 
 
+MAX_CREDITS = Decimal("999.99")  # what cpe_entries.credits can hold
+
+
 def round_increment(credits: Decimal | float | str, increment: Decimal) -> Decimal:
     """Round *down* to the profile's increment (never over-claim)."""
     value = _d(credits)
@@ -264,14 +267,27 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
+def exam_key(code: str | None) -> str:
+    return (code or "").strip().upper()
+
+
+def passed_on_by_code(passed: Collection[str] | Mapping[str, date | None]) -> dict[str, date | None]:
+    """Passed exams by normalised code; plain codes have no known date."""
+    pairs = passed.items() if isinstance(passed, Mapping) else ((code, None) for code in passed)
+    return {exam_key(code): passed_on for code, passed_on in pairs}
+
+
 def validate_entry(
     entry: CpeEntry,
     profile: RuleProfile,
     existing: Iterable[CpeEntry] = (),
-    passed_exam_codes: Collection[str] = (),
+    passed_exams: Collection[str] | Mapping[str, date | None] = (),
     tier: str | None = None,
 ) -> ValidationResult:
-    """Check one CPE claim. Returns adjusted credits plus blocking errors and warnings."""
+    """Check one CPE claim. Returns adjusted credits plus blocking errors and warnings.
+
+    ``passed_exams`` maps exam codes to the date passed. Plain codes, or None, mean the date is unknown.
+    """
     raw = _d(entry.credits)
     credits = round_increment(raw, profile.increment) if raw > 0 else raw
     result = ValidationResult(credits=credits)
@@ -284,6 +300,8 @@ def validate_entry(
         result.errors.append("Credits must be greater than zero.")
     elif credits == 0:
         result.errors.append(f"Credits below the minimum increment of {profile.increment}.")
+    elif credits > MAX_CREDITS:
+        result.errors.append(f"A claim can have at most {MAX_CREDITS} {profile.unit}.")
     elif credits != raw:
         result.warnings.append(f"Rounded down to {profile.increment} increments: {raw} → {credits}.")
 
@@ -302,18 +320,30 @@ def validate_entry(
         result.errors.append(f"Summary is {words} words; the limit is {profile.summary_max_words}.")
 
     key = (_norm(entry.title), entry.activity_date, entry.category, entry.credential)
+    code = exam_key(entry.exam_code) if entry.category == "exam" else ""
     for other in existing:
         if other.id and other.id == entry.id:
             continue
         if (_norm(other.title), other.activity_date, other.category, other.credential) == key:
             result.errors.append("Duplicate: this activity was already claimed on the same date.")
             break
+        if (code and other.category == "exam" and other.credential == entry.credential
+                and exam_key(other.exam_code) == code):
+            result.errors.append(f"Exam {entry.exam_code} was already claimed for {entry.credential} "
+                                 f"on {other.activity_date}; an exam earns CPE once.")
+            break
 
     if entry.category == "exam":
-        if not entry.exam_code:
+        passed = passed_on_by_code(passed_exams)
+        if not code:
             result.errors.append("Enter the exam code for a passed-exam claim.")
-        elif entry.exam_code.strip().upper() in {c.strip().upper() for c in passed_exam_codes}:
-            result.errors.append(f"Exam {entry.exam_code} was already passed; retakes do not earn CPE.")
+        elif code in passed:
+            passed_on = passed[code]
+            if passed_on is None:
+                result.errors.append(f"Exam {entry.exam_code} was already passed; retakes do not earn CPE.")
+            elif passed_on < entry.activity_date:
+                result.errors.append(f"Exam {entry.exam_code} was already passed on {passed_on}; retakes do not earn "
+                                     "CPE. To claim that first pass, use its date.")
 
     return result
 
@@ -342,12 +372,13 @@ def cycle_progress(
     cycle: Cycle,
     profile: RuleProfile,
     today: date,
-    carried_in: Decimal = Decimal(0),
+    carried_in: tuple[Decimal, Decimal] = (Decimal(0), Decimal(0)),
 ) -> CycleProgress:
+    """``carried_in``: group A and B credits rolled over from the previous cycle."""
     mine = entries_in_cycle(entries, cycle)
     tier = profile.tier(cycle.credential, cycle.membership)
-    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0)) + carried_in
-    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0))
+    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0)) + carried_in[0]
+    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0)) + carried_in[1]
     req_total = profile.required_total[tier]
     req_a = profile.required_group_a[tier]
     counted = _counted(group_a, group_b, req_total, req_a)
@@ -385,7 +416,7 @@ def cycle_progress(
         counted_total=counted,
         group_a=group_a,
         group_b=group_b,
-        carried_in=carried_in,
+        carried_in=sum(carried_in, Decimal(0)),
         required_total=req_total,
         required_group_a=req_a,
         remaining_total=max(req_total - counted, Decimal(0)),
@@ -401,28 +432,41 @@ def cycle_progress(
 
 
 def rollover(entries: Iterable[CpeEntry], cycle: Cycle, profile: RuleProfile) -> Decimal:
-    """Credits that carry into the next cycle.
+    """Credits that carry into the next cycle, both groups together (see ``rollover_by_group``)."""
+    return sum(rollover_by_group(entries, cycle, profile), Decimal(0))
+
+
+def rollover_by_group(
+    entries: Iterable[CpeEntry],
+    cycle: Cycle,
+    profile: RuleProfile,
+    carried_in: tuple[Decimal, Decimal] = (Decimal(0), Decimal(0)),
+) -> tuple[Decimal, Decimal]:
+    """Group A and B credits that carry into the next cycle; group A goes first.
 
     Only the excess over the cycle requirement counts, only up to the credits (in the
     profile's rollover groups) earned in the last ``rollover_window_months`` of the
-    cycle, and never more than the tier's rollover cap.
+    cycle, and never more than the tier's rollover cap. Credits carried in help to meet
+    this cycle's requirement but are never carried a second time.
     """
+    nothing = (Decimal(0), Decimal(0))
     if profile.rollover_window_months <= 0:
-        return Decimal(0)
+        return nothing
     mine = entries_in_cycle(entries, cycle)
     tier = profile.tier(cycle.credential, cycle.membership)
     window_start = add_months(cycle.end, -profile.rollover_window_months)
-    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0))
-    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0))
+    group_a = sum((_d(e.credits) for e in mine if e.group == "A"), Decimal(0)) + carried_in[0]
+    group_b = sum((_d(e.credits) for e in mine if e.group == "B"), Decimal(0)) + carried_in[1]
     req_total = profile.required_total[tier]
     req_a = profile.required_group_a[tier]
     excess = _counted(group_a, group_b, req_total, req_a) - req_total
     if excess <= 0:
-        return Decimal(0)
-    late = sum((_d(e.credits) for e in mine
-                if e.group in profile.rollover_groups and e.activity_date > window_start), Decimal(0))
-    cap = profile.rollover_cap.get(tier)
-    return min(excess, late, cap) if cap is not None else min(excess, late)
+        return nothing
+    late = {g: sum((_d(e.credits) for e in mine if e.group == g and g in profile.rollover_groups
+                    and e.activity_date > window_start), Decimal(0)) for g in ("A", "B")}
+    total = min(excess, late["A"] + late["B"], profile.rollover_cap.get(tier, excess))
+    from_a = min(total, late["A"])
+    return from_a, total - from_a
 
 
 def retention_until(cycle: Cycle, profile: RuleProfile) -> date:

@@ -1,12 +1,15 @@
 """Team, tenant-admin and platform-admin operations (ADR-18).
 
-Every cross-user read goes through `member()`, which only finds users of the caller's own tenant.
-RLS is not on (the project owner skipped it), so this is the isolation boundary: keep it the only way in.
+Every cross-user read goes through `member()`, which only finds users of the caller's own tenant, or through
+`_by_member()`, which reads a table for the whole team and filters on that same tenant.
+RLS is not on (the project owner skipped it), so this is the isolation boundary: keep these the only ways in.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -14,11 +17,14 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.domain import team
+from backend.domain import workspace as ws
 from backend.domain.enums import Currency
 from backend.models import (
     AuditEvent,
     CostCenter,
     CpeCycle,
+    Credential,
+    LearningActivity,
     LearningProvider,
     Tenant,
     TenantDomain,
@@ -28,8 +34,10 @@ from backend.models import (
 from backend.services.store import (
     NotFound,
     WorkspaceStore,
-    _iso,
     _uuid,
+    activity_dict,
+    credential_dict,
+    cycle_dict,
     provider_dict,
     provider_list,
     remove_provider,
@@ -87,28 +95,36 @@ class TeamService:
 
     async def list_members(self) -> list[Record]:
         ccs = await self._cost_centers()
-        cycles = await self.s.execute(select(CpeCycle.user_id, CpeCycle.credential)
-                                      .where(CpeCycle.tenant_id == self.tenant.id))
-        by_user: dict[uuid.UUID, list[str]] = {}
-        for uid, cred in cycles:
-            by_user.setdefault(uid, []).append(cred)
-        return [self._member_dict(u, ccs, sorted(by_user.get(u.id, []))) for u in await self._members()]
+        cycles = await self.s.scalars(select(CpeCycle).where(CpeCycle.tenant_id == self.tenant.id))
+        by_user: dict[uuid.UUID, list[Record]] = {}
+        for c in cycles:
+            by_user.setdefault(c.user_id, []).append(cycle_dict(c))
+        return [self._member_dict(u, ccs, by_user.get(u.id, [])) for u in await self._members()]
 
     @staticmethod
-    def _member_dict(u: User, ccs: dict, cycles: list[str]) -> Record:
+    def _member_dict(u: User, ccs: dict, cycles: list[Record]) -> Record:
         cc = ccs.get(u.cost_center_id)
         return {"id": str(u.id), "display_name": u.display_name or u.email or u.dev_login or "New member",
                 "email": u.email or "", "role": u.role, "cost_center_id": str(cc.id) if cc else None,
-                "cost_center": cc.code if cc else None, "cycles": cycles, "onboarded": u.onboarded}
+                "cost_center": cc.code if cc else None, "onboarded": u.onboarded, **team.member_cycles(cycles)}
 
     async def _member_data(self, cost_center_id: str | None = None) -> list[Record]:
-        out = []
-        for m in await self.list_members():
-            if cost_center_id and m["cost_center_id"] != cost_center_id:
-                continue
-            ms = self.member_store(await self.member(m["id"]))
-            out.append({"member": m, "activities": await ms.list_activities(),
-                        "credentials": await ms.list_credentials()})
+        members = [m for m in await self.list_members()
+                   if not cost_center_id or m["cost_center_id"] == cost_center_id]
+        ids = [_uuid(m["id"]) for m in members]
+        activities = await self._by_member(LearningActivity, activity_dict, ids)
+        credentials = await self._by_member(Credential, credential_dict, ids)
+        return [{"member": m, "activities": activities.get(m["id"], []), "credentials": credentials.get(m["id"], [])}
+                for m in members]
+
+    async def _by_member(self, model: Any, to_dict: Callable[[Any], Record], ids: list[uuid.UUID]
+                         ) -> dict[str, list[Record]]:
+        """One query for these members' rows, grouped by member id."""
+        rows = await self.s.scalars(select(model).where(model.tenant_id == self.tenant.id, model.user_id.in_(ids))
+                                    .order_by(model.id))
+        out: dict[str, list[Record]] = {}
+        for row in rows:
+            out.setdefault(str(row.user_id), []).append(to_dict(row))
         return out
 
     # ---- manager views -------------------------------------------------------------------
@@ -121,20 +137,21 @@ class TeamService:
                 "currency": c.currency} for c in sorted((await self._cost_centers()).values(), key=lambda c: c.code)]
         return team.budget_summary(ccs, await self._member_data(), self.tenant.base_currency, fx["rates"], year)
 
-    async def audit_bundle(self, member_id: Any, credential: str) -> Record:
+    async def audit_bundle(self, member_id: Any, credential: str, start: date | None = None) -> Record:
         """What a Manager / Auditor needs to build one member's CPE audit package. Logged."""
         user = await self.member(member_id)
         ms = self.member_store(user)
-        cycles = [c for c in await ms.list_cycles() if c["credential"] == credential]
-        if not cycles:
+        cycles = await ms.list_cycles()
+        cycle = ws.pick_cycle(cycles, credential, start, self.store.today)
+        if cycle is None:
             raise NotFound(credential)
-        entries = [e for e in await ms.list_cpe_entries() if e["credential"] == credential]
+        entries = ws.entries_for_cycle(await ms.list_cpe_entries(), cycles, cycle)
         ids = {e["id"] for e in entries}
         evidence = [f for f in await ms.list_evidence() if f["entry_id"] in ids]
         await self.audit("audit.export", "member", user.id,
-                         after={"credential": credential, "claims": len(entries), "files": len(evidence)})
-        return {"member": self._member_dict(user, await self._cost_centers(), [credential]),
-                "cycle": cycles[0], "entries": entries, "evidence": evidence}
+                         after={"credential": credential, "cycle_start": cycle["start"], "claims": len(entries), "files": len(evidence)})
+        return {"member": self._member_dict(user, await self._cost_centers(), cycles),
+                "cycle": cycle, "entries": entries, "evidence": evidence}
 
     async def member_evidence(self, member_id: Any, evidence_id: str) -> tuple[Record, bytes | None]:
         return await self.member_store(await self.member(member_id)).evidence_payload(evidence_id)
@@ -248,18 +265,27 @@ class TeamService:
     async def list_domains(self) -> list[Record]:
         rows = await self.s.scalars(select(TenantDomain).where(TenantDomain.tenant_id == self.tenant.id)
                                     .order_by(TenantDomain.domain))
-        return [{"id": str(d.id), "domain": d.domain, "issuer": d.issuer} for d in rows]
+        return [self._domain_dict(d) for d in rows]
 
-    async def add_domain(self, domain: str, issuer: str) -> Record:
+    @staticmethod
+    def _domain_dict(d: TenantDomain) -> Record:
+        return {"id": str(d.id), "domain": d.domain, "issuer": d.issuer, "approved": d.approved_at is not None}
+
+    async def add_domain(self, domain: str, issuer: str, approved: bool = False) -> Record:
+        """Claim a domain. It joins nobody until a Platform Admin approves it (ADR-24)."""
         domain = (domain or "").strip().lower().lstrip("@")
         issuer = (issuer or "").strip().rstrip("/")
         if "." not in domain or " " in domain or not issuer.startswith(("https://", "http://")):
             raise ValueError("Enter a domain like example.com and the sign-in provider's issuer URL.")
-        d = TenantDomain(tenant_id=self.tenant.id, domain=domain, issuer=issuer)
+        if await self.s.scalar(select(TenantDomain.id).where(
+                TenantDomain.domain == domain, TenantDomain.issuer == issuer, TenantDomain.approved_at.is_not(None))):
+            raise ValueError(team.DOMAIN_TAKEN)
+        d = TenantDomain(tenant_id=self.tenant.id, domain=domain, issuer=issuer,
+                         approved_at=datetime.now(timezone.utc) if approved else None)
         self.s.add(d)
-        await self._flush_unique("This domain is already mapped for that sign-in provider.")
-        await self.audit("domain.add", "domain", d.id, after={"domain": domain, "issuer": issuer})
-        return {"id": str(d.id), "domain": domain, "issuer": issuer}
+        await self._flush_unique(team.DOMAIN_TAKEN)
+        await self.audit("domain.add", "domain", d.id, after={"domain": domain, "issuer": issuer, "approved": approved})
+        return self._domain_dict(d)
 
     async def delete_domain(self, domain_id: Any) -> None:
         d = await self.s.scalar(select(TenantDomain).where(TenantDomain.id == _uuid(domain_id),
@@ -307,6 +333,35 @@ class TeamService:
         return {"base_currency": currency}
 
     # ---- platform admin ------------------------------------------------------------------------
+    async def list_domain_claims(self) -> list[Record]:
+        rows = await self.s.execute(select(TenantDomain, Tenant.name).join(Tenant, Tenant.id == TenantDomain.tenant_id)
+                                    .order_by(TenantDomain.approved_at.is_not(None), TenantDomain.domain, Tenant.name))
+        return [self._domain_dict(d) | {"tenant": name} for d, name in rows]
+
+    async def _domain_claim(self, domain_id: Any) -> TenantDomain:
+        d = await self.s.scalar(select(TenantDomain).where(TenantDomain.id == _uuid(domain_id)))
+        if d is None:
+            raise NotFound(domain_id)
+        return d
+
+    async def approve_domain(self, domain_id: Any) -> None:
+        d = await self._domain_claim(domain_id)
+        if d.approved_at is not None:
+            return
+        d.approved_at = datetime.now(timezone.utc)
+        await self._flush_unique(team.DOMAIN_TAKEN)
+        await self.audit("domain.approve", "domain", d.id, after={"domain": d.domain, "issuer": d.issuer},
+                         tenant_id=d.tenant_id)  # in the log of the organisation it concerns
+
+    async def reject_domain(self, domain_id: Any) -> None:
+        """Refuse a pending claim, or withdraw an approved one. People who joined stay members."""
+        d = await self._domain_claim(domain_id)
+        before = {"domain": d.domain, "issuer": d.issuer, "approved": d.approved_at is not None}
+        tenant_id = d.tenant_id
+        await self.s.delete(d)
+        await self.s.flush()
+        await self.audit("domain.reject", "domain", domain_id, before=before, tenant_id=tenant_id)
+
     async def list_tenants(self) -> list[Record]:
         counts = dict((await self.s.execute(select(User.tenant_id, func.count()).group_by(User.tenant_id))).all())
         rows = await self.s.scalars(select(Tenant).order_by(Tenant.kind, Tenant.name))
@@ -326,7 +381,7 @@ class TeamService:
                                                                  "base_currency": t.base_currency}, tenant_id=t.id)
         scoped = TeamService(WorkspaceStore(self.s, self.actor, t, self.store.today))
         if rec.get("domain"):
-            await scoped.add_domain(rec["domain"], rec.get("issuer") or "")
+            await scoped.add_domain(rec["domain"], rec.get("issuer") or "", approved=True)
         if rec.get("admin_email"):
             await scoped.add_invite(rec["admin_email"], "tenant_admin")
         return {"id": str(t.id), "slug": slug, "name": name, "kind": "corporate", "base_currency": t.base_currency,

@@ -72,7 +72,7 @@ async def user_for_identity(s: AsyncSession, ident: Identity) -> User:
 
 
 async def _organisation_for(s: AsyncSession, ident: Identity) -> tuple[Tenant | None, str, str | None]:
-    """First sign-in only (ADR-18): an invite for this verified email wins; otherwise a domain mapping
+    """First sign-in only (ADR-18): an invite for this verified email wins; otherwise an approved domain mapping
     pinned to this issuer makes the user a learner. Unverified emails always get a personal workspace."""
     if not (ident.email and ident.email_verified):
         return None, "learner", None
@@ -84,7 +84,8 @@ async def _organisation_for(s: AsyncSession, ident: Identity) -> tuple[Tenant | 
         return await s.get(Tenant, invite.tenant_id), invite.role, "invite"
     domain = email.rsplit("@", 1)[-1]
     mapped = await s.scalar(select(TenantDomain).where(TenantDomain.domain == domain,
-                                                       TenantDomain.issuer == ident.issuer.rstrip("/")))
+                                                       TenantDomain.issuer == ident.issuer.rstrip("/"),
+                                                       TenantDomain.approved_at.is_not(None)))  # ADR-24
     if mapped is not None:
         return await s.get(Tenant, mapped.tenant_id), "learner", "domain"
     return None, "learner", None

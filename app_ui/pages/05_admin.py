@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -66,16 +66,17 @@ BODY_NOTES = {
 
 
 @st.dialog("Add a CPE cycle")
-def add_cycle_dialog(existing: set[str]) -> None:
+def add_cycle_dialog(existing: list[dict]) -> None:
     body = st.segmented_control("Certifying body", list(PROFILES), default="ISC2", key="nc_body")
     body = body or "ISC2"
     p = PROFILES[body]
     st.caption(BODY_NOTES[body])
-    free = [c for c in p.certifications if c not in existing]
-    if not free:
-        st.info(f"You already track every {body} certification LearnTrack knows.", icon=":material/info:")
-        return
-    cert = st.selectbox("Certification", free, key=f"nc_cert_{body}")
+    cert = st.selectbox("Certification", list(p.certifications), key=f"nc_cert_{body}")
+    ends = [parse_date(c["end"]) for c in existing if c["credential"] == cert]
+    follows_on = max(ends) + timedelta(days=1) if ends else None
+    if follows_on:
+        st.caption(f"You already track {cert}. The next cycle starts on {follows_on:%d %b %Y}, the day after the last one "
+                   "ends. Credits that roll over are carried in automatically.")
     c1, c2 = st.columns(2)
     if len(p.memberships) > 1:
         membership = c1.selectbox("Membership", list(p.memberships), key="nc_membership",
@@ -84,19 +85,28 @@ def add_cycle_dialog(existing: set[str]) -> None:
         membership = p.memberships[0]
         c1.text_input("Requirement tier", value=p.tier_labels.get(p.tier(cert), ""), disabled=True,
                       help="Follows the certification.")
-    start = c2.date_input("Current cycle started", value=date(today.year, 1, 1), format="YYYY-MM-DD",
-                          max_value=today, key="nc_start")
+    start = c2.date_input("Cycle starts", value=follows_on or date(today.year, 1, 1), format="YYYY-MM-DD",
+                          max_value=max(today, follows_on or today), key=f"nc_start_{cert}")
     st.markdown(f":material/rule: {requirement_text(body, cert, membership)}")
     fee_default = float(DEFAULT_FEE.get(body, {}).get(membership, 0))
     fee = st.number_input(f"{p.fee_label.capitalize()} (USD)", min_value=0.0, value=fee_default, step=5.0,
                           key=f"nc_fee_{body}_{membership}",
                           help="Suggested amount only. Check your invoice: members and non-members pay differently.")
-    also_cred = st.checkbox("Also add it to my credentials", value=True, key="nc_cred")
+    also_cred = st.checkbox("Also add it to my credentials, or move its expiry date to the end of this cycle", value=True,
+                            key="nc_cred")
     if st.button("Add cycle", type="primary", key="nc_add"):
         cycle, credential = new_cycle(body, cert, membership, start, fee)
-        repo.add_cycle(cycle)
-        if also_cred and not any(c["cert_id"] == cert for c in repo.list_credentials()):
-            repo.add_credential(credential)
+        try:
+            repo.add_cycle(cycle)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        if also_cred:
+            have = next((c for c in repo.list_credentials() if c["cert_id"] == cert), None)
+            if have is None:
+                repo.add_credential(credential)
+            elif not have.get("expires") or have["expires"] < cycle["end"]:
+                repo.update_credential(have["id"], expires=cycle["end"])
         if body not in (profile.get("bodies") or []):
             repo.update_profile(bodies=[*(profile.get("bodies") or []), body])
         st.toast(f"Added {cert} cycle {cycle['start']} – {cycle['end']}", icon="✅")
@@ -104,37 +114,38 @@ def add_cycle_dialog(existing: set[str]) -> None:
 
 
 with cycles_tab:
-    summary = {rec["credential"]: (prog, roll) for rec, prog, roll in repo.cycle_summary()}
-    cycles = repo.list_cycles()
+    cycles = repo.cycle_summary()
     top_l, top_r = st.columns([4, 1.3], vertical_alignment="center")
     top_l.caption("A CPE cycle keeps an ISC2, ISACA or PMI certification valid: earn the credits (PMI calls them "
                   "PDUs) and pay the maintenance or renewal fee.")
     if top_r.button("Add cycle", icon=":material/add:", type="primary", width="stretch"):
-        add_cycle_dialog({c["credential"] for c in cycles})
+        add_cycle_dialog([c for c, _, _ in cycles])
     if not cycles:
         st.info("No CPE cycles yet. Add one for each certification you keep valid with CPE.", icon=":material/info:")
-    for c in cycles:
-        prog, _roll = summary.get(c["credential"], (None, None))
+    for c, prog, _roll in cycles:
+        key = f"{c['credential']}_{c['start']}"
         rules = PROFILES.get(c.get("body") or "ISC2", PROFILES["ISC2"])
         tier_label = c["membership"] if len(rules.memberships) > 1 else rules.tier_labels.get(rules.tier(c["credential"]), "")
         fee_name = rules.fee_label.capitalize()
         with st.container(border=True):
             head = (f"**{c['credential']}** · {c['body']} {tier_label} · "
                     f"{parse_date(c['start']):%d %b %Y} – {parse_date(c['end']):%d %b %Y}")
-            if prog:
-                head += f" {badge(prog.state, STATE_COLORS[prog.state])}"
+            head += f" {badge(prog.state, STATE_COLORS[prog.state])}"
+            if c["phase"] != "current":
+                head += f" {badge(c['phase'], 'gray')}"
             st.markdown(head)
-            if prog:
-                st.progress(prog.pct, text=f"{num(prog.counted_total)} of {num(prog.required_total)} {rules.unit} · "
-                                           f"{prog.days_left} days left")
+            left_text = f"{prog.days_left} days left" if prog.days_left >= 0 else "ended"
+            carried = f" · {num(prog.carried_in)} carried over" if prog.carried_in else ""
+            st.progress(prog.pct, text=f"{num(prog.counted_total)} of {num(prog.required_total)} {rules.unit} · "
+                                       f"{left_text}{carried}")
             due = parse_date(c.get("amf_due"))
             fee = money(c["amf_amount"], c["amf_currency"])
             a1, a2 = st.columns([3, 2], vertical_alignment="center")
             if c.get("amf_paid"):
                 a1.markdown(f":green[:material/check_circle:] {fee_name} {fee} paid"
                             + (f" (was due {due:%d %b %Y})" if due else ""))
-                if a2.button("Undo", key=f"amf_undo_{c['credential']}", type="tertiary"):
-                    repo.update_cycle(c["credential"], amf_paid=False)
+                if a2.button("Undo", key=f"amf_undo_{key}", type="tertiary"):
+                    repo.update_cycle(c["credential"], start=c["start"], amf_paid=False)
                     st.rerun()
             elif due:
                 days = (due - today).days
@@ -143,15 +154,15 @@ with cycles_tab:
                 a1.markdown(f":{tone}[:material/payments:] {fee_name} **{fee}** {when} "
                             f"({due:%d %b %Y})")
                 nxt = next_amf_due(c)
-                if a2.button("Mark as paid", key=f"amf_pay_{c['credential']}", icon=":material/done:",
+                if a2.button("Mark as paid", key=f"amf_pay_{key}", icon=":material/done:",
                              width="stretch",
                              help=f"Next fee will be due {nxt}." if nxt else "This was the last fee of the cycle."):
                     if nxt:
                         # Paying rolls the reminder forward: the next year's fee becomes the open one.
-                        repo.update_cycle(c["credential"], amf_due=nxt, amf_paid=False)
+                        repo.update_cycle(c["credential"], start=c["start"], amf_due=nxt, amf_paid=False)
                         st.toast(f"{c['credential']} fee paid. Next one due {nxt}.", icon="✅")
                     else:
-                        repo.update_cycle(c["credential"], amf_paid=True)
+                        repo.update_cycle(c["credential"], start=c["start"], amf_paid=True)
                         st.toast(f"{c['credential']} fee paid.", icon="✅")
                     st.rerun()
             else:
@@ -227,7 +238,7 @@ with data_tab:
         st.markdown("**Export**")
         st.caption("Everything in your workspace as one JSON file: profile, roadmap, credentials, cycles, CPE claims "
                    "and the list of evidence files (file contents are in the CPE audit pack).")
-        st.download_button("Download my data (.json)", repo.export_json(),
+        st.download_button("Download my data (.json)", repo.export_json,
                            file_name=f"learntrack_{repo.persona_id}_{today:%Y%m%d}.json", mime="application/json",
                            icon=":material/download:", type="primary")
     if repo.auth_mode == "oidc":

@@ -15,6 +15,8 @@ COPY alembic.ini ./
 COPY backend ./backend
 COPY app_ui ./app_ui
 COPY fixtures ./fixtures
+# Upload limit; Streamlit reads it from the working directory.
+COPY .streamlit/config.toml ./.streamlit/config.toml
 RUN uv sync --frozen --no-dev \
  && /app/.venv/bin/python -m compileall -q backend app_ui
 

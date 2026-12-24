@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import partial
+
 import pandas as pd
 import streamlit as st
 
@@ -14,6 +16,7 @@ from backend.domain.cpe_rules import (
     round_increment,
     word_count,
 )
+from backend.domain.workspace import cycle_on, entries_for_cycle
 
 repo = get_repo()
 today = repo.today
@@ -38,7 +41,8 @@ tier = profile.tier(rec["credential"], rec["membership"])
 tier_label = rec["membership"] if len(profile.memberships) > 1 else profile.tier_labels.get(tier, "")
 
 all_entries = repo.list_cpe_entries()
-entries = [e for e in all_entries if e["credential"] == rec["credential"]]
+cycle_recs = [r for r, _, _ in cycles]
+entries = entries_for_cycle(all_entries, cycle_recs, rec)
 evidence = repo.list_evidence()
 files_per_entry: dict[str, int] = {}
 for f in evidence:
@@ -48,11 +52,12 @@ keep_until = add_months(parse_date(rec["end"]), profile.retention_months_after_c
 req_b = prog.required_total - prog.required_group_a
 
 with st.container(border=True):
+    left_text = f"{prog.days_left} days left" if prog.days_left >= 0 else f"ended {-prog.days_left} days ago"
     after = (f"{profile.grace_label} until {prog.grace_end:%d %b %Y}" if profile.grace_days
              else profile.grace_label)
     st.markdown(f"**{rec['credential']}** · {rec.get('body', 'ISC2')} {tier_label} · cycle "
                 f"{parse_date(rec['start']):%d %b %Y} – {parse_date(rec['end']):%d %b %Y} "
-                f"{badge(prog.state, STATE_COLORS[prog.state])} · {prog.days_left} days left · {after}")
+                f"{badge(prog.state, STATE_COLORS[prog.state])} · {left_text} · {after}")
     bars = st.columns(3, gap="large")
     meters = (
         (bars[0], "Total counted", prog.counted_total, prog.required_total, f"{num(prog.remaining_total)} to go"),
@@ -76,6 +81,8 @@ with st.container(border=True):
                        f"{rec['body']}.", icon=":material/warning:")
         else:
             st.markdown(line)
+    if prog.carried_in:
+        st.markdown(f":material/redo: Includes **{num(prog.carried_in)} {UNIT}** carried over from the previous cycle.")
     m = st.columns(4)
     ahead = float(prog.counted_total - prog.expected_by_now)
     m[0].metric("Versus even pace", f"{ahead:+.1f} {UNIT}", f"{float(prog.expected_by_now):.0f} expected by today",
@@ -175,7 +182,7 @@ with log_tab:
         c1.number_input("Credits", min_value=0.0, step=float(profile.increment), key="cpe_credits",
                         help=f"1 hour of learning ≈ 1 {UNIT}, in {profile.increment} steps.")
         if category == "exam":
-            c2.text_input("Exam code *", key="cpe_exam", placeholder="e.g. SC-200")
+            c2.text_input("Exam code *", key="cpe_exam", placeholder="e.g. SC-200", max_chars=64)
         need_summary = category in profile.summary_required
         summary = st.text_area(
             "Project summary" + (" *" if need_summary else " (optional)"), key="cpe_summary", height=110,
@@ -210,7 +217,11 @@ with log_tab:
                     st.error(err)
                 for w in result.warnings:
                     st.warning(w)
-                if result.ok:
+                counts_in = cycle_on(cycle_recs, rec["credential"], entry["activity_date"])
+                if result.ok and counts_in and counts_in is not rec:
+                    st.info(f"This date falls in your {counts_in['start']} – {counts_in['end']} cycle, so the claim "
+                            "counts there.", icon=":material/info:")
+                if result.ok and counts_in:
                     st.success(f"Looks good: {num(result.credits)} {UNIT} ({profile.group_labels[entry['group']]}) "
                                f"towards {rec['credential']}.")
                     if not st.session_state.get(f"cpe_files_{gen}"):
@@ -222,7 +233,7 @@ with log_tab:
 @st.dialog("Edit CPE claim", width="large")
 def edit_claim_dialog(original: dict, n_files: int) -> None:
     k = f"ed_{original['id']}_"
-    credentials = [r["credential"] for r, _, _ in cycles]
+    credentials = list(dict.fromkeys(r["credential"] for r in cycle_recs))
     left, right = st.columns([3, 2], gap="large")
     with left:
         title = st.text_input("What did you do? *", value=original["title"], key=k + "title", max_chars=500)
@@ -237,7 +248,7 @@ def edit_claim_dialog(original: dict, n_files: int) -> None:
         c1, c2, c3 = st.columns([1, 1, 1.4])
         credits = c1.number_input("Credits", min_value=0.0, step=float(profile.increment),
                                   value=float(original["credits"]), key=k + "credits")
-        exam_code = (c2.text_input("Exam code *", value=original.get("exam_code") or "", key=k + "exam")
+        exam_code = (c2.text_input("Exam code *", value=original.get("exam_code") or "", key=k + "exam", max_chars=64)
                      if category == "exam" else None)
         credential = original["credential"]
         if len(credentials) > 1:
@@ -264,7 +275,7 @@ def edit_claim_dialog(original: dict, n_files: int) -> None:
                 st.error(err)
             for w in result.warnings:
                 st.warning(w)
-            if result.ok:
+            if result.ok and cycle_on(cycle_recs, credential, edited["activity_date"]):
                 st.success(f"Valid: {num(result.credits)} {UNIT} ({profile.group_labels[group]}) towards {credential}.")
         st.markdown("**Changes**")
         if changes:
@@ -293,6 +304,14 @@ def edit_claim_dialog(original: dict, n_files: int) -> None:
             st.session_state.claims_gen = st.session_state.get("claims_gen", 0) + 1
             st.toast(f"Deleted “{original['title']}”", icon="🗑️")
             st.rerun()
+
+
+def evidence_bytes(evidence_id: str) -> bytes:
+    """Fetched when the learner clicks Download, not on every rerun."""
+    payload = repo.get_evidence_payload(evidence_id)
+    if payload is None:
+        raise KeyError(evidence_id)  # removed in another tab: a failed download, not an empty file
+    return payload
 
 
 with entries_tab:
@@ -374,13 +393,13 @@ with entries_tab:
                         st.markdown(":orange[:material/warning: No proof attached. Add a certificate, receipt or "
                                     "transcript.]")
                     for f in files:
-                        payload = repo.get_evidence_payload(f["id"])
+                        stored = f.get("has_payload")
                         st.markdown(f":material/description: **{f['filename']}**  \n"
                                     f":gray[{f['size'] / 1024:,.0f} KB · uploaded {f['uploaded_at']}"
-                                    + (" · demo file, no content]" if payload is None else "]"))
+                                    + (" · demo file, no content]" if not stored else "]"))
                         d1, d2 = st.columns(2)
-                        if payload is not None:
-                            d1.download_button("Download", payload, file_name=f["filename"], mime=f["mime"],
+                        if stored:
+                            d1.download_button("Download", partial(evidence_bytes, f["id"]), file_name=f["filename"], mime=f["mime"],
                                                key=f"dl_{f['id']}", icon=":material/download:", type="tertiary")
                         with d2.popover("Remove", icon=":material/delete:", type="tertiary"):
                             st.markdown(f"Remove **{f['filename']}** from this claim?")
@@ -412,7 +431,8 @@ with audit_tab:
     st.caption(f"Keep this evidence until {keep_until:%B %Y} ({profile.retention_months_after_cycle} months after "
                "the cycle ends).")
     if entries:
-        pack = audit_pack(rec["credential"], entries, evidence, repo.get_evidence_payload)
+        # A function: the evidence is read and zipped only on click.
+        pack = partial(audit_pack, rec["credential"], entries, evidence, repo.get_evidence_payload)
         st.download_button(f"Download {rec['credential']} audit pack (.zip)", pack,
                            file_name=f"{rec['credential']}_cpe_audit_{today:%Y%m%d}.zip", mime="application/zip",
                            type="primary", icon=":material/folder_zip:")

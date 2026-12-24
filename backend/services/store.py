@@ -311,11 +311,20 @@ class WorkspaceStore:
         rows = await self.s.scalars(self._scope(Credential).order_by(Credential.id))
         return [credential_dict(c) for c in rows]
 
+    async def _flush_unique(self, message: str) -> None:
+        """Flush; a duplicate becomes a message for the user. The error ends the request, which rolls back."""
+        try:
+            await self.s.flush()
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23505":  # unique_violation
+                raise
+            raise ValueError(message) from exc
+
     async def add_credential(self, data: Record) -> Record:
         values = {f: _coerce(f, data.get(f)) for f in CREDENTIAL_FIELDS if data.get(f) is not None}
         row = Credential(tenant_id=self.tenant.id, user_id=self.user.id, **values)
         self.s.add(row)
-        await self.s.flush()
+        await self._flush_unique(ws.DUPLICATE_CREDENTIAL)
         return credential_dict(row)
 
     async def _credential(self, credential_id: Any) -> Credential:
@@ -329,7 +338,7 @@ class WorkspaceStore:
         for f in CREDENTIAL_FIELDS:
             if f in fields:
                 setattr(row, f, _coerce(f, fields[f]))
-        await self.s.flush()
+        await self._flush_unique(ws.DUPLICATE_CREDENTIAL)
         return credential_dict(row)
 
     async def delete_credential(self, credential_id: Any) -> None:
@@ -337,11 +346,16 @@ class WorkspaceStore:
         await self.s.flush()
 
     async def passed_exams(self) -> list[str]:
-        return list(await self.s.scalars(select(PassedExam.exam_code).where(PassedExam.user_id == self.user.id)))
+        return list(await self.passed_exam_dates())
+
+    async def passed_exam_dates(self) -> dict[str, date | None]:
+        rows = await self.s.execute(
+            select(PassedExam.exam_code, PassedExam.passed_on).where(PassedExam.user_id == self.user.id))
+        return {code: passed_on for code, passed_on in rows}
 
     async def preview_transcript_import(self, text: str) -> Record:
         return ws.transcript_preview(
-            await self.list_credentials(), await self.passed_exams(), parse_transcript(text)
+            await self.list_credentials(), await self.passed_exam_dates(), parse_transcript(text)
         )
 
     async def apply_import(self, text: str) -> Record:
@@ -354,7 +368,13 @@ class WorkspaceStore:
             for k, (_old, new) in c["changes"].items():
                 setattr(row, k, _coerce(k, new))
         for e in preview["new_exams"]:
-            self.s.add(PassedExam(tenant_id=self.tenant.id, user_id=self.user.id, exam_code=e["code"]))
+            self.s.add(PassedExam(tenant_id=self.tenant.id, user_id=self.user.id, exam_code=e["code"],
+                                  passed_on=ws.to_date(e["passed"])))
+        for e in preview["dated_exams"]:
+            await self.s.execute(
+                update(PassedExam)
+                .where(PassedExam.user_id == self.user.id, func.upper(PassedExam.exam_code) == e["code"])
+                .values(passed_on=ws.to_date(e["passed"])))
         await self.s.flush()
         return {
             "added": len(preview["new_credentials"]),
@@ -368,6 +388,7 @@ class WorkspaceStore:
         return [cycle_dict(c) for c in rows]
 
     async def add_cycle(self, data: Record) -> Record:
+        ws.check_new_cycle(data, await self.list_cycles())
         row = CpeCycle(
             tenant_id=self.tenant.id, user_id=self.user.id, credential=data["credential"],
             body=data.get("body") or "ISC2", membership=data["membership"],
@@ -376,13 +397,15 @@ class WorkspaceStore:
             amf_due=ws.to_date(data.get("amf_due")), amf_paid=bool(data.get("amf_paid")),
         )
         self.s.add(row)
-        await self.s.flush()
+        await self._flush_unique(ws.DUPLICATE_CYCLE)
         return cycle_dict(row)
 
-    async def update_cycle(self, credential: str, fields: Record) -> Record:
-        row = await self.s.scalar(self._scope(CpeCycle).where(CpeCycle.credential == credential))
-        if row is None:
+    async def update_cycle(self, credential: str, fields: Record, start: date | None = None) -> Record:
+        cycle = ws.pick_cycle(await self.list_cycles(), credential, start, self.today)
+        if cycle is None:
             raise NotFound(credential)
+        row = await self.s.scalar(self._scope(CpeCycle).where(
+            CpeCycle.credential == credential, CpeCycle.start_date == ws.to_date(cycle["start"])))
         if "amf_paid" in fields:
             row.amf_paid = bool(fields["amf_paid"])
         if "amf_due" in fields:
@@ -395,7 +418,8 @@ class WorkspaceStore:
         return [entry_dict(e) for e in rows]
 
     async def validate_cpe(self, entry: Record) -> ValidationResult:
-        return ws.validate_cpe(entry, await self.list_cycles(), await self.list_cpe_entries(), await self.passed_exams())
+        return ws.validate_cpe(entry, await self.list_cycles(), await self.list_cpe_entries(),
+                               await self.passed_exam_dates())
 
     async def add_cpe_entry(self, entry: Record) -> Record:
         result = await self.validate_cpe(entry)
@@ -417,7 +441,7 @@ class WorkspaceStore:
     async def validate_cpe_edit(self, entry_id: Any, entry: Record) -> ValidationResult:
         await self._entry(entry_id)  # NotFound outside this user's scope
         return ws.validate_cpe_edit(str(entry_id), entry, await self.list_cycles(), await self.list_cpe_entries(),
-                                    await self.passed_exams())
+                                    await self.passed_exam_dates())
 
     async def update_cpe_entry(self, entry_id: Any, entry: Record) -> Record:
         result = await self.validate_cpe_edit(entry_id, entry)

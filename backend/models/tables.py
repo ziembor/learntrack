@@ -177,11 +177,13 @@ class PassedExam(Base):
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
     exam_code: Mapped[str] = mapped_column(String(64))
+    passed_on: Mapped[date | None]  # unknown for exams recorded without a date
 
 
 class CpeCycle(Base):
     __tablename__ = "cpe_cycles"
-    __table_args__ = (UniqueConstraint("user_id", "credential"), Index("ix_cpe_cycles_tenant", "tenant_id", "id"))
+    __table_args__ = (UniqueConstraint("user_id", "credential", "start_date"),
+                      Index("ix_cpe_cycles_tenant", "tenant_id", "id"))
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     user_id: Mapped[uuid.UUID] = _user()
@@ -252,12 +254,18 @@ class CostCenter(Base):
 
 class TenantDomain(Base):
     __tablename__ = "tenant_domains"
-    __table_args__ = (UniqueConstraint("domain", "issuer"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "domain", "issuer"),
+        # Only one organisation can hold an approved domain; a pending claim never blocks another one.
+        Index("tenant_domains_approved_idx", "domain", "issuer", unique=True,
+              postgresql_where=text("approved_at IS NOT NULL")),
+    )
     id: Mapped[uuid.UUID] = _pk()
     tenant_id: Mapped[uuid.UUID] = _tenant()
     domain: Mapped[str] = mapped_column(Text)
     issuer: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # NULL: joins nobody yet
 
 
 class TenantInvite(Base):
@@ -350,7 +358,7 @@ class BackgroundJob(Base):
 class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
-        UniqueConstraint("user_id", "kind", "ref_id", "threshold", name="notifications_once",
+        UniqueConstraint("user_id", "kind", "ref_id", "threshold", "due_date", name="notifications_once",
                          postgresql_nulls_not_distinct=True),
         Index("notifications_user_idx", "user_id", text("created_at DESC")),
     )

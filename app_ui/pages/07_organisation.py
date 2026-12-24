@@ -122,10 +122,12 @@ with signin_tab:
     with left:
         st.markdown("#### Email domains")
         st.caption("Someone signing in for the first time with a **verified** email at one of these domains, from "
-                   "the named sign-in provider, joins as a Learner. Others get a personal workspace.")
+                   "the named sign-in provider, joins as a Learner. Others get a personal workspace. A new domain works once the "
+                   "Platform Admin has approved it.")
         for d in domains:
             c1, c2 = st.columns([5, 1], vertical_alignment="center")
-            c1.markdown(f"**@{d['domain']}**  \n`{d['issuer']}`")
+            c1.markdown(f"**@{d['domain']}** {badge('active', 'green') if d['approved'] else badge('waiting for approval', 'orange')}"
+                        f"  \n`{d['issuer']}`")
             if c2.button("", key=f"rm_dom_{d['id']}", icon=":material/delete:", help=f"Remove @{d['domain']}"):
                 attempt(lambda d=d: repo.delete_domain(d["id"]), f"@{d['domain']} removed")
         if not domains:
@@ -135,7 +137,7 @@ with signin_tab:
             iss = st.text_input("Sign-in provider (issuer URL)", placeholder="https://login.microsoftonline.com/<tenant>/v2.0",
                                 help="Pinning the issuer stops another provider from vouching for your domain.")
             if st.form_submit_button("Add domain"):
-                attempt(lambda: repo.add_domain(dom, iss), f"@{dom.strip().lower()} added")
+                attempt(lambda: repo.add_domain(dom, iss), f"@{dom.strip().lower()} sent for approval")
     with right:
         st.markdown("#### Invites")
         st.caption("An invite lets one person join with a chosen role on their first sign-in, whatever their "
@@ -168,6 +170,7 @@ with ccy_tab:
 ACTIONS = {"member.join": "Joined", "member.update": "Member changed", "audit.export": "Audit pack exported",
            "cost_center.create": "Cost center added", "cost_center.update": "Cost center changed",
            "cost_center.delete": "Cost center removed", "domain.add": "Domain added", "domain.remove": "Domain removed",
+           "domain.approve": "Domain approved", "domain.reject": "Domain refused or withdrawn",
            "invite.add": "Invited", "invite.remove": "Invite withdrawn", "tenant.currency": "Currency changed",
            "tenant.create": "Organisation created", "learning_source.create": "Learning source added",
            "learning_source.update": "Learning source changed", "learning_source.archive": "Learning source archived",

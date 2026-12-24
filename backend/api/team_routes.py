@@ -4,12 +4,14 @@ Every route depends on `require(min_role)`; there is no other way to reach TeamS
 No `from __future__ import annotations`: FastAPI must see the real Annotated dependency types.
 """
 
+from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from backend.api.downloads import attachment_headers
 from backend.api.schemas import ProviderIn, ProviderPatch
 from backend.domain import team
 from backend.services.store import WorkspaceStore
@@ -91,15 +93,16 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
         return await svc.budget(year or svc.store.today.year)
 
     @r.get("/team/members/{member_id}/audit")
-    async def audit_bundle(member_id: str, svc: Manager, credential: str = Query(...)) -> dict[str, Any]:
-        return await svc.audit_bundle(member_id, credential)
+    async def audit_bundle(member_id: str, svc: Manager, credential: str = Query(...),
+                           start: date | None = Query(None)) -> dict[str, Any]:
+        return await svc.audit_bundle(member_id, credential, start)
 
     @r.get("/team/members/{member_id}/evidence/{evidence_id}/content")
     async def member_evidence(member_id: str, evidence_id: str, svc: Manager) -> Response:
         meta, payload = await svc.member_evidence(member_id, evidence_id)
         if payload is None:
             raise HTTPException(404, "This demo file has no stored content.")
-        return Response(payload, media_type=meta["mime"])
+        return Response(payload, media_type=meta["mime"], headers=attachment_headers(meta["filename"]))
 
     # ---- tenant admin ------------------------------------------------------------------------
     @r.patch("/admin/members/{member_id}")
@@ -185,6 +188,18 @@ def add_team_routes(app: FastAPI, store_dep: Any) -> None:
     @r.delete("/platform/providers/{provider_id}")
     async def delete_platform_provider(provider_id: str, svc: Platform) -> dict[str, str]:
         return {"outcome": await svc.remove_platform_provider(provider_id)}
+
+    @r.get("/platform/domains")
+    async def domain_claims(svc: Platform) -> list[dict[str, Any]]:
+        return await svc.list_domain_claims()
+
+    @r.post("/platform/domains/{domain_id}/approve", status_code=204)
+    async def approve_domain(domain_id: str, svc: Platform) -> None:
+        await svc.approve_domain(domain_id)
+
+    @r.delete("/platform/domains/{domain_id}", status_code=204)
+    async def reject_domain(domain_id: str, svc: Platform) -> None:
+        await svc.reject_domain(domain_id)
 
     @r.get("/platform/tenants")
     async def tenants(svc: Platform) -> list[dict[str, Any]]:

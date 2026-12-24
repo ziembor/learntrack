@@ -142,14 +142,20 @@ class MockRepository(MockTeamMixin):
 
     def add_credential(self, credential: Record) -> Record:
         rec = dict(credential)
+        self._check_cert_id(rec["cert_id"])
         rec["id"] = rec.get("id") or _new_id("c")
         rec.setdefault("exams", [])
         self._s["credentials"].append(rec)
         return rec
 
+    def _check_cert_id(self, cert_id: str, but: str | None = None) -> None:
+        if any(c["cert_id"] == cert_id and c["id"] != but for c in self._s["credentials"]):
+            raise ValueError(ws.DUPLICATE_CREDENTIAL)
+
     def update_credential(self, credential_id: str, **fields: Any) -> Record:
         for c in self._s["credentials"]:
             if c["id"] == credential_id:
+                self._check_cert_id(fields.get("cert_id", c["cert_id"]), but=credential_id)
                 c.update({k: v for k, v in fields.items() if k != "id"})
                 return c
         raise KeyError(credential_id)
@@ -159,8 +165,13 @@ class MockRepository(MockTeamMixin):
             raise KeyError(credential_id)
         self._s["credentials"] = [c for c in self._s["credentials"] if c["id"] != credential_id]
 
+    def _passed_exam_dates(self) -> dict[str, date | None]:
+        """Fixtures list plain codes; the pass date is known only for imported exams."""
+        dates = self._s.get("passed_on", {})
+        return {code: ws.to_date(dates.get(code)) for code in self._s["passed_exams"]}
+
     def preview_transcript_import(self, text: str) -> Record:
-        return ws.transcript_preview(self._s["credentials"], self._s["passed_exams"], parse_transcript(text))
+        return ws.transcript_preview(self._s["credentials"], self._passed_exam_dates(), parse_transcript(text))
 
     def apply_import(self, text: str) -> Record:
         preview = self.preview_transcript_import(text)
@@ -171,6 +182,8 @@ class MockRepository(MockTeamMixin):
                 if have["cert_id"] == c["cert_id"]:
                     have.update({k: new for k, (_old, new) in c["changes"].items()})
         self._s["passed_exams"].extend(e["code"] for e in preview["new_exams"])
+        self._s.setdefault("passed_on", {}).update(
+            {e["code"]: e["passed"] for e in preview["new_exams"] + preview["dated_exams"]})
         return {
             "added": len(preview["new_credentials"]),
             "updated": len(preview["updated_credentials"]),
@@ -179,25 +192,26 @@ class MockRepository(MockTeamMixin):
 
     # ---- CPE + evidence -----------------------------------------------------
     def list_cycles(self) -> list[Record]:
-        return self._s["cycles"]
+        return sorted(self._s["cycles"], key=lambda c: c["start"])
 
     def add_cycle(self, cycle: Record) -> Record:
         cycle = dict(cycle)
+        ws.check_new_cycle(cycle, self._s["cycles"])
         self._s["cycles"].append(cycle)
         return cycle
 
-    def update_cycle(self, credential: str, **fields: Any) -> Record:
-        for c in self._s["cycles"]:
-            if c["credential"] == credential:
-                c.update(fields)
-                return c
-        raise KeyError(credential)
+    def update_cycle(self, credential: str, start: str | None = None, **fields: Any) -> Record:
+        cycle = ws.pick_cycle(self._s["cycles"], credential, start, self.today)
+        if cycle is None:
+            raise KeyError(credential)
+        cycle.update(fields)
+        return cycle
 
     def list_cpe_entries(self) -> list[Record]:
         return self._s["cpe_entries"]
 
     def validate_cpe(self, entry: Record) -> ValidationResult:
-        return ws.validate_cpe(entry, self._s["cycles"], self._s["cpe_entries"], self._s["passed_exams"])
+        return ws.validate_cpe(entry, self._s["cycles"], self._s["cpe_entries"], self._passed_exam_dates())
 
     def add_cpe_entry(self, entry: Record) -> Record:
         result = self.validate_cpe(entry)
@@ -212,7 +226,7 @@ class MockRepository(MockTeamMixin):
 
     def validate_cpe_edit(self, entry_id: str, entry: Record) -> ValidationResult:
         return ws.validate_cpe_edit(entry_id, entry, self._s["cycles"], self._s["cpe_entries"],
-                                    self._s["passed_exams"])
+                                    self._passed_exam_dates())
 
     def update_cpe_entry(self, entry_id: str, entry: Record) -> Record:
         result = self.validate_cpe_edit(entry_id, entry)  # KeyError for an unknown id
@@ -305,7 +319,7 @@ class MockRepository(MockTeamMixin):
             n = expiry_notification(c, self.today)
             if n is None:
                 continue
-            nid = f"n-{c['id']}-{n['threshold']}"
+            nid = f"n-{c['id']}-{n['threshold']}-{n['due_date']}"
             if unread_only and nid in read:
                 continue
             out.append(n | {"id": nid, "created_at": self.today.isoformat(), "read": nid in read})

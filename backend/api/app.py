@@ -5,7 +5,7 @@ Sign-in: OIDC sessions (ADR-16) via the X-Session-Id header, or the dev X-Dev-Us
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Any
 
 import httpx
@@ -27,6 +27,7 @@ from backend.api.schemas import (
     ProviderPatch,
     TranscriptIn,
 )
+from backend.api.downloads import attachment_headers
 from backend.auth.crypto import TokenCipher
 from backend.auth.oidc import OidcClient
 from backend.api.team_routes import add_team_routes
@@ -92,7 +93,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with request.app.state.sessionmaker() as s, s.begin():
             yield s
 
-    Session = Annotated[AsyncSession, Depends(session)]
+    # scope="function" commits before the response is sent, so a failed commit is an error, not a success.
+    # Every use must have the same scope (see add_auth_routes): another scope would open a second session.
+    Session = Annotated[AsyncSession, Depends(session, scope="function")]
 
     async def current_store(
         s: Session,
@@ -226,8 +229,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await store.add_cycle(body.model_dump(mode="json"))
 
     @app.patch(f"{API}/cycles/{{credential}}")
-    async def patch_cycle(credential: str, body: CyclePatch, store: Store) -> dict[str, Any]:
-        return await store.update_cycle(credential, body.model_dump(exclude_unset=True))
+    async def patch_cycle(credential: str, body: CyclePatch, store: Store,
+                          start: date | None = Query(None)) -> dict[str, Any]:
+        """`start` picks one of several cycles; without it, the latest that has started."""
+        return await store.update_cycle(credential, body.model_dump(exclude_unset=True), start)
 
     @app.get(f"{API}/cpe/entries")
     async def cpe_entries(store: Store) -> list[dict[str, Any]]:
@@ -282,9 +287,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         meta, payload = await store.evidence_payload(evidence_id)
         if payload is None:
             raise HTTPException(404, "This demo file has no stored content.")
-        safe_name = "".join(ch for ch in meta["filename"] if ch.isprintable() and ch not in '"\\') or "evidence"
-        return Response(payload, media_type=meta["mime"],
-                        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'})
+        return Response(payload, media_type=meta["mime"], headers=attachment_headers(meta["filename"]))
 
     # ---- summaries ----------------------------------------------------------------
     @app.get(f"{API}/summary/cycles")

@@ -41,7 +41,7 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 - [ ] Cards under **Your credentials**, and the **Renewal timeline** chart.
 - [ ] **Import MS Learn transcript** → paste your transcript page (Ctrl+A, Ctrl+C on Microsoft Learn, in English) → **Preview** lists new and changed certifications with their exams → **Import** → cards show the exams. Paste it again → “Everything is already up to date”.
 - [ ] Paste unrelated text → an error says which table was not found; nothing is imported.
-- [ ] **Add credential** → fill name, issuer, dates → saved card. Edit it → **Save changes**; **Remove** deletes it.
+- [ ] **Add credential** → fill name, issuer, dates → saved card. Edit it → **Save changes**; **Remove** deletes it. Use a short name you already have → an error says so.
 - [ ] On an expiring credential, **Add renewal to roadmap** → a new item appears on the Roadmap.
 
 ## 5. CPE & evidence
@@ -50,10 +50,12 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 - [ ] **Log a claim**: choose the CISSP cycle, enter 1.1 hours → the live check rounds to 1.0 (0.25 steps) before you save.
 - [ ] Enter more than the per-entry cap (e.g. 12 for a work project, cap 10) → a warning names the cap; **Save claim** stays disabled while the check fails.
 - [ ] A valid claim → **Save claim** → it is listed under **Claims & evidence**; CPE progress on the Dashboard goes up.
+- [ ] After importing a transcript, claim a passed exam on its pass date → accepted; claim it again, or on a later date → refused.
+- [ ] Pick a date before the cycle started → a warning says the claim will not count; **Save claim** still works.
 - [ ] A project summary over 250 words → refused with a message.
 
 ### 5.2 Evidence
-- [ ] On a claim, upload a PDF → **Attach** → the file is listed; download it → same file opens.
+- [ ] On a claim, upload a PDF → **Attach** → the file is listed; download it → same file opens. Repeat with a name such as `zaświadczenie.pdf` → the name is kept.
 - [ ] **Remove file** → it is gone.
 - [ ] **Edit or delete** → **Edit CPE claim** dialog; change hours, save; **Delete claim** removes it.
 - [ ] **Audit pack** tab → download → a file with the claims and evidence for the cycle.
@@ -67,7 +69,7 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 
 - [ ] Five tabs: **Profile**, **CPE cycles**, **Learning sources**, **Currency & rates**, **Your data**.
 - [ ] **Profile**: change name and headline → **Save profile** → the Dashboard greeting changes.
-- [ ] **CPE cycles** → **Add a CPE cycle** → **Add cycle** → it appears in the CPE claim form's cycle list.
+- [ ] **CPE cycles** → **Add a CPE cycle** → **Add cycle** → it appears in the CPE claim form's cycle list. Add the same certification again → the start date is the day after the last cycle; overlapping dates → an error names the other cycle.
 - [ ] **Your data**: Export downloads JSON; **Reset** asks first, **Yes, reset** restores the demo data.
 - [ ] As **Kim**: base currency is read-only, with "Set for everyone at Kestrel Labs by its Tenant Admin"; **Your data** says "You are a Learner at Kestrel Labs".
 - [ ] **Learning sources** (as Alex): Krakow security meetups is listed. **Add learning source** with a name and an `ftp://` link → refused. Add a valid one → it appears in the roadmap's picker. Remove it while an activity uses it → toast says "archived", and that activity still shows it.
@@ -85,13 +87,14 @@ Start each session with **Reset** in the sidebar, so the demo data is fresh.
 Morgan, **Organisation**:
 - [ ] **Members**: change Lee to Manager → Lee now sees **Team**. Try to demote yourself while the only Tenant Admin → refused with a message.
 - [ ] **Cost centers**: add one → **Save cost center**; **Remove** → its members become unassigned.
-- [ ] **Sign-in & invites**: **Add domain** and **Invite** add rows; removing works.
+- [ ] **Sign-in & invites**: **Add domain** adds a row marked *waiting for approval*; **Invite** adds a row; removing works.
 - [ ] **Currency**: change to USD → **Save currency** → Kim's totals now in USD.
 - [ ] **Learning sources**: add *Kestrel Labs training* → it shows for Kim and Lee in their roadmap picker; remove it → it is deleted (unused). Lee's AZ-500 course uses Kestrel Academy, so removing that one archives it and Lee still sees it on the course.
 - [ ] **Audit log**: every change above is listed with who and when; there is no edit or delete control.
 
 Alex, **Platform**:
 - [ ] Workspace list includes Kestrel Labs and personal workspaces.
+- [ ] **Email domains**: Morgan's new domain is listed as waiting → **Approve** → Morgan sees it as active. **Withdraw** removes it.
 - [ ] **Create organisation** with name, short id, currency, optional email domain and issuer → listed; a duplicate short id → error message.
 - [ ] **Platform learning sources** section: add one → it appears on the roadmap picker for Kim. Kim cannot open this page ("needs the Platform Admin role").
 

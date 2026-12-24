@@ -91,10 +91,12 @@ with audit_tab:
     else:
         c1, c2, c3 = st.columns([2, 1.2, 1], vertical_alignment="bottom")
         who = c1.selectbox("Member", with_cycles, format_func=lambda m: m["display_name"], key="audit_member")
-        cred = c2.selectbox("Credential", who["cycles"], key="audit_cred")
+        period = c2.selectbox("Cycle", who["cycle_periods"], key="audit_cycle",
+                              format_func=lambda c: f"{c['credential']} · {c['start']} → {c['end']}")
+        cred = period["credential"]
         if c3.button("Prepare pack", type="primary", icon=":material/folder_zip:"):
             try:
-                bundle = repo.member_audit_bundle(who["id"], cred)
+                bundle = repo.member_audit_bundle(who["id"], cred, period["start"])
             except KeyError:
                 st.error("That cycle no longer exists.")
             else:
@@ -103,9 +105,9 @@ with audit_tab:
                 st.session_state.team_pack = {"name": f"{who['display_name']}_{cred}_cpe_audit_{today:%Y%m%d}.zip",
                                               "data": pack, "claims": len(bundle["entries"]),
                                               "credits": sum(float(e["credits"]) for e in bundle["entries"]),
-                                              "files": len(bundle["evidence"]), "for": (who["id"], cred)}
+                                              "files": len(bundle["evidence"]), "for": (who["id"], cred, period["start"])}
         pack = st.session_state.get("team_pack")
-        if pack and pack["for"] == (who["id"], cred):
+        if pack and pack["for"] == (who["id"], cred, period["start"]):
             st.success(f"{pack['claims']} claims · {num(pack['credits'])} CPE · {pack['files']} evidence files",
                        icon=":material/task_alt:")
             st.download_button("Download audit pack (.zip)", pack["data"], file_name=pack["name"].replace(" ", "_"),

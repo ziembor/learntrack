@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from app_ui.components.sources import manage_sources
+from app_ui.components.widgets import badge
 from app_ui.data.repository import get_repo
 from backend.domain.enums import Currency
 
@@ -52,6 +53,33 @@ with st.form("new_tenant", clear_on_submit=True):
         else:
             st.toast(f"{t['name']} created", icon="🏢")
             st.rerun()
+
+# ---- email domains (ADR-24) ----------------------------------------------------------------------------
+claims = repo.list_domain_claims()
+waiting = sum(not d["approved"] for d in claims)
+st.markdown("### Email domains")
+st.caption("An approved domain joins new users with a verified email there to the organisation, where its managers see "
+           "their learning data. Approve one only if the organisation owns it, never a public mail service."
+           + (f" **{waiting} waiting.**" if waiting else ""))
+for d in claims:
+    c1, c2, c3 = st.columns([5, 1.2, 1.2], vertical_alignment="center")
+    c1.markdown(f"**@{d['domain']}** · {d['tenant']} "
+                f"{badge('active', 'green') if d['approved'] else badge('waiting for approval', 'orange')}  \n"
+                f"`{d['issuer']}`")
+    try:
+        if not d["approved"] and c2.button("Approve", key=f"dom_ok_{d['id']}", type="primary"):
+            repo.approve_domain(d["id"])
+            st.toast(f"@{d['domain']} approved", icon="✅")
+            st.rerun()
+        if c3.button("Withdraw" if d["approved"] else "Refuse", key=f"dom_no_{d['id']}",
+                     help="People who already joined stay members."):
+            repo.reject_domain(d["id"])
+            st.toast(f"@{d['domain']} removed")
+            st.rerun()
+    except (ValueError, KeyError) as exc:
+        st.error(str(exc).strip("'\""))
+if not claims:
+    st.caption(":gray[No organisation has claimed a domain.]")
 
 # ---- platform learning sources (ADR-20): the list every workspace sees ---------------------------------
 st.markdown("### Platform learning sources")
