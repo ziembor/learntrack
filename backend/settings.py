@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = Field(None, validation_alias=_env("OIDC_CLIENT_ID"))
     oidc_client_secret: str | None = Field(None, validation_alias=_env("OIDC_CLIENT_SECRET"))
     oidc_scopes: str = "openid email profile"
+    # Comma-separated email domains for which the provider's `email` claim counts as verified although it sends no
+    # `email_verified` (ADR-30). Only for a provider where nobody but its administrator sets addresses.
+    oidc_trusted_email_domains: str = ""
     # 32 random bytes, base64. Generate: python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"
     session_encryption_key: str | None = Field(None, validation_alias=_env("SESSION_ENCRYPTION_KEY"))
     # Browser-facing addresses. Keep one host name for both: the session cookie is scoped by host, not port.
@@ -57,6 +60,10 @@ class Settings(BaseSettings):
     @property
     def platform_admin_set(self) -> set[str]:
         return {p.strip().lower() for p in self.platform_admins.split(",") if p.strip()}
+
+    @property
+    def oidc_trusted_email_domain_set(self) -> frozenset[str]:
+        return frozenset(d.strip().lower() for d in self.oidc_trusted_email_domains.split(",") if d.strip())
 
     @property
     def raw_database_url(self) -> str:

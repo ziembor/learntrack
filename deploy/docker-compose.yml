@@ -82,6 +82,7 @@ services:
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      LEARNTRACK_OIDC_TRUSTED_EMAIL_DOMAINS: "${LEARNTRACK_OIDC_TRUSTED_EMAIL_DOMAINS:-}"
       SESSION_ENCRYPTION_KEY: "${SESSION_ENCRYPTION_KEY:?run deploy/init-env.ps1}"
     networks: [frontend_net, backend_net, egress_net]   # egress: the OIDC provider
     healthcheck:

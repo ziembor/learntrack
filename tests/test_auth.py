@@ -254,3 +254,24 @@ def test_entra_identity_falls_back_to_the_upn_for_display_only():
     ident = identity_from_claims(ENTRA, {"sub": "abc", "preferred_username": "pat@contoso.example", "name": "Pat"})
     assert (ident.issuer, ident.subject, ident.email, ident.name) == (ENTRA, "abc", "pat@contoso.example", "Pat")
     assert ident.email_verified is False
+
+
+@pytest.mark.parametrize("claims,verified", [
+    ({"email": "pat@ehlo.example"}, True),
+    ({"email": "Pat@EHLO.example"}, True),
+    ({"email": "pat@ehlo.example", "email_verified": False}, False),  # the provider says no
+    ({"email": "pat@other.example"}, False),
+    ({"email": "pat@sub.ehlo.example"}, False),  # exact domains only
+    ({"email": "ehlo.example@other.example"}, False),
+    ({"preferred_username": "pat@ehlo.example"}, False),  # never without an email claim
+])
+def test_a_trusted_domain_counts_as_verified(claims, verified):
+    ident = identity_from_claims(ENTRA, {"sub": "abc", **claims}, frozenset({"ehlo.example"}))
+    assert ident.email_verified is verified
+
+
+def test_no_domain_is_trusted_by_default():
+    assert not identity_from_claims(ENTRA, {"sub": "abc", "email": "pat@ehlo.example"}).email_verified
+    assert Settings().oidc_trusted_email_domain_set == frozenset()
+    listed = Settings(oidc_trusted_email_domains=" Ehlo.example, ,other.example ")
+    assert listed.oidc_trusted_email_domain_set == {"ehlo.example", "other.example"}
