@@ -35,13 +35,14 @@ class Identity:
 
 class OidcClient:
     def __init__(self, http: httpx.AsyncClient, issuer: str, client_id: str, client_secret: str | None,
-                 redirect_uri: str, scopes: str) -> None:
+                 redirect_uri: str, scopes: str, trusted_email_domains: frozenset[str] = frozenset()) -> None:
         self.http = http
         self.issuer = issuer.rstrip("/")
         self.client_id = client_id
         self.client_secret = client_secret or None
         self.redirect_uri = redirect_uri
         self.scopes = scopes
+        self.trusted_email_domains = trusted_email_domains
         self._meta: dict[str, Any] | None = None
         self._keys: KeySet | None = None
         self._fetched = 0.0
@@ -117,14 +118,15 @@ class OidcClient:
         aud = claims["aud"]
         if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != self.client_id:
             raise OidcError("The ID token was issued to another client (azp).")
-        return identity_from_claims(self.issuer, claims)
+        return identity_from_claims(self.issuer, claims, self.trusted_email_domains)
 
 
 def _is_true(value: Any) -> bool:
     return value is True or (isinstance(value, str) and value.lower() == "true")
 
 
-def identity_from_claims(issuer: str, claims: dict[str, Any]) -> Identity:
+def identity_from_claims(issuer: str, claims: dict[str, Any],
+                         trusted_email_domains: frozenset[str] = frozenset()) -> Identity:
     """Map validated ID-token claims to an Identity.
 
     The email counts as verified only when the `email` claim itself is present (never `preferred_username`,
@@ -132,12 +134,18 @@ def identity_from_claims(issuer: str, claims: dict[str, Any]) -> Identity:
       - `email_verified: true` (the OpenID Connect standard: Google, Okta, the mock provider), or
       - `xms_edov: true`, Microsoft Entra's optional claim "email domain owner verified": the email's domain
         is verified by the tenant the account lives in. Entra never sends `email_verified`.
+
+    A provider that sends neither (inbuxa) can be trusted per email domain (ADR-30). An explicit
+    `email_verified: false` still wins.
     """
     email = claims.get("email")
+    trusted = ("email_verified" not in claims and isinstance(email, str)
+               and email.strip().lower().rpartition("@")[2] in trusted_email_domains)
     return Identity(
         issuer=issuer,
         subject=str(claims["sub"]),
         email=email or claims.get("preferred_username"),
         name=claims.get("name"),
-        email_verified=bool(email) and (_is_true(claims.get("email_verified")) or _is_true(claims.get("xms_edov"))),
+        email_verified=bool(email) and (
+            _is_true(claims.get("email_verified")) or _is_true(claims.get("xms_edov")) or trusted),
     )

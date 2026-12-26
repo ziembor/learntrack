@@ -148,6 +148,7 @@ Settings use the `LEARNTRACK_` prefix and can live in a `.env` file:
 | `LEARNTRACK_DATABASE_URL` | `postgresql+asyncpg://learntrack:learntrack@127.0.0.1:5432/learntrack` | API and Alembic database |
 | `LEARNTRACK_DEV_LOGIN` | on unless OIDC is set | Accept the `X-Dev-User` demo sign-in header |
 | `OIDC_ISSUER_URL` | not set | Turns on OIDC sign-in (also read as `LEARNTRACK_OIDC_ISSUER_URL`) |
+| `LEARNTRACK_OIDC_TRUSTED_EMAIL_DOMAINS` | not set | Comma-separated email domains to treat as verified when the provider sends no `email_verified`, such as your own mail server ([ADR-30](docs/ADRs/ADR_30_Trusted_Email_Domains.md)) |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | not set | The app registration at the provider; the secret is optional for public clients |
 | `SESSION_ENCRYPTION_KEY` | not set | 32 random bytes, base64. Required with OIDC; the API refuses to start without it |
 | `LEARNTRACK_PUBLIC_API_URL` | `http://127.0.0.1:8000` | The API address the browser uses; the callback is `<this>/auth/callback` |
@@ -299,7 +300,7 @@ A workspace is either **personal** (one learner, who administers it) or an **org
 | Tenant Admin | Also **Organisation**: roles and cost centers, email domains and invites, the base currency, and the audit log. An organisation always keeps at least one Tenant Admin. |
 | Platform Admin | Also **Platform**: every workspace, and new organisations. Set by the operator in `LEARNTRACK_PLATFORM_ADMINS` (comma-separated emails or demo users), never from the UI. |
 
-**Who joins an organisation.** An email domain is checked at someone's first OIDC sign-in. Joining always needs an email that the provider marks as verified: `email_verified: true`, or, from Microsoft Entra ID, which never sends that claim, `xms_edov: true` (set up in [docs/ENTRA.md](docs/ENTRA.md), step 4). The same verified email is what makes `LEARNTRACK_PLATFORM_ADMINS` apply.
+**Who joins an organisation.** An email domain is checked at someone's first OIDC sign-in. Joining always needs an email that the provider marks as verified: `email_verified: true`, or, from Microsoft Entra ID, which never sends that claim, `xms_edov: true` (set up in [docs/ENTRA.md](docs/ENTRA.md), step 4). A provider that sends neither can be trusted for the domains in `LEARNTRACK_OIDC_TRUSTED_EMAIL_DOMAINS`. Set it only where nobody but the provider's administrator can set an address, and never for Microsoft Entra ID. The same verified email is what makes `LEARNTRACK_PLATFORM_ADMINS` apply.
 - an email domain the organisation mapped to that sign-in provider joins them as a Learner, once a Platform Admin has approved it (ADR-24). An invite for that email sets their role;
 - everyone else gets a personal workspace. If someone invited their email, they are asked whether to join, now or at a later sign-in, and can decline (ADR-28).
 

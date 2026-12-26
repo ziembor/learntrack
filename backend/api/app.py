@@ -79,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.oidc = OidcClient(
                 http, settings.oidc_issuer_url, settings.oidc_client_id, settings.oidc_client_secret,
                 f"{settings.public_api_url}/auth/callback", settings.oidc_scopes,
+                settings.oidc_trusted_email_domain_set,
             ) if settings.oidc_enabled else None
             yield
         await engine.dispose()
